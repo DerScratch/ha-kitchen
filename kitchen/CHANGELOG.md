@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Shows when the test note was last saved.
+
 ## 0.1.1
 
 No changes. It was meant to show when the test note was saved, but was built without that change.
