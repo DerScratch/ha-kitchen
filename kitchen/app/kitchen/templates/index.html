@@ -54,6 +54,7 @@
         font-weight: 600;
         cursor: pointer;
       }
+      button + span { margin-left: .75rem; color: var(--muted); }
       ul { margin: 0; padding: 0; list-style: none; }
       li { display: flex; justify-content: space-between; gap: 1rem; padding: .25rem 0; }
       time { color: var(--muted); }
@@ -68,8 +69,11 @@
       <p>Save something here, then check that it survives an update and a restored backup.</p>
       <form method="post" action="note">
         <textarea id="note" name="note" maxlength="{{ max_note_length }}">
-{{ note }}</textarea>
+{{ note.text if note }}</textarea>
         <button>Save note</button>
+        {% if note and note.saved_at %}
+        <span>Saved <time datetime="{{ note.saved_at }}">{{ note.saved_at }}</time></span>
+        {% endif %}
       </form>
     </section>
 
