@@ -13,7 +13,12 @@ MIGRATIONS: list[tuple[str, ...]] = [
         "CREATE TABLE version_history (version TEXT PRIMARY KEY, first_started_at TEXT NOT NULL)",
         "CREATE TABLE note (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL)",
     ),
+    ("ALTER TABLE note ADD COLUMN saved_at TEXT",),
 ]
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 class DatabaseTooNewError(RuntimeError):
@@ -52,7 +57,7 @@ class Database:
         with self.connect() as connection:
             connection.execute(
                 "INSERT OR IGNORE INTO version_history VALUES (?, ?)",
-                (version, datetime.now(UTC).isoformat(timespec="seconds")),
+                (version, now()),
             )
 
     def version_history(self) -> list[sqlite3.Row]:
@@ -61,11 +66,13 @@ class Database:
                 "SELECT version, first_started_at FROM version_history ORDER BY rowid DESC"
             ).fetchall()
 
-    def note(self) -> str:
+    def note(self) -> sqlite3.Row | None:
+        """Return the note. Its saved_at is empty if it was last saved before 0.1.1."""
         with self.connect() as connection:
-            row = connection.execute("SELECT text FROM note").fetchone()
-            return row["text"] if row else ""
+            return connection.execute("SELECT text, saved_at FROM note").fetchone()
 
     def save_note(self, text: str) -> None:
         with self.connect() as connection:
-            connection.execute("INSERT OR REPLACE INTO note VALUES (1, ?)", (text,))
+            connection.execute(
+                "INSERT OR REPLACE INTO note (id, text, saved_at) VALUES (1, ?, ?)", (text, now())
+            )
