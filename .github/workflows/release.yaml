@@ -16,7 +16,7 @@ env:
 
 jobs:
   version:
-    name: Read version
+    name: Check release
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -31,6 +31,15 @@ jobs:
             exit 1
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
+      - name: Check that the release contains the latest main
+        # GitHub can tag the previous commit when a release is published within
+        # seconds of a merge. The release would then silently miss that merge.
+        run: |
+          main="$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" refs/heads/main | cut -f1)"
+          if [[ "${GITHUB_SHA}" != "${main}" ]]; then
+            echo "::error::The tag ${GITHUB_REF_NAME} points to ${GITHUB_SHA}, but main is at ${main}. Nothing was published. Delete the release and its tag, then publish it again."
+            exit 1
+          fi
 
   image:
     name: Build image (${{ matrix.arch }})

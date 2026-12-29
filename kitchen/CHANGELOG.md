@@ -2,7 +2,7 @@
 
 ## 0.1.1
 
-- Shows when the test note was last saved.
+No changes. It was meant to show when the test note was saved, but was built without that change.
 
 ## 0.1.0
 
