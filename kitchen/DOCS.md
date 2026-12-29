@@ -28,6 +28,14 @@ than the item, add a conversion to the item, such as 1 carton = 1000 ml or 1 pcs
 cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
 and nothing changes until you confirm.
 
+## Colors
+
+If your Home Assistant profile uses the [Material You theme](https://github.com/Nerwyn/material-you-theme),
+Kitchen takes over its colors and its light or dark mode. With
+[Material You Utilities](https://github.com/Nerwyn/material-you-utilities), these are the
+colors you chose there. Changes show at once. Neither is required: with any other theme,
+Kitchen uses its own colors.
+
 ## Connect Claude
 
 Claude can import and change recipes, items and stock through Home Assistant.

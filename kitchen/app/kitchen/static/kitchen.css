@@ -152,6 +152,57 @@ details { margin-bottom: .5rem; }
 summary { min-height: 2.75rem; align-content: center; cursor: pointer; }
 code { overflow-wrap: anywhere; }
 
+/* With the Material You theme, set by theme.js. Like the cards on the dashboard, sections have
+   the primary color, and everything in them is drawn in the color for text on it. */
+[data-material-you] {
+  --page: var(--md-sys-color-surface);
+  --card: var(--md-sys-color-surface-container);
+  --line: var(--md-sys-color-outline-variant);
+  --text: var(--md-sys-color-on-surface);
+  --muted: var(--md-sys-color-on-surface-variant);
+  --accent: var(--md-sys-color-primary);
+  --on-accent: var(--md-sys-color-on-primary);
+  --warn: var(--md-sys-color-on-tertiary-container);
+  --warn-page: var(--md-sys-color-tertiary-container);
+  --danger: var(--md-sys-color-on-error-container);
+  --danger-page: var(--md-sys-color-error-container);
+}
+[data-material-you] section {
+  --page: color-mix(in srgb, var(--md-sys-color-on-primary) 12%, transparent);
+  --card: var(--page);
+  --line: color-mix(in srgb, var(--md-sys-color-on-primary) 24%, transparent);
+  --text: var(--md-sys-color-on-primary);
+  --muted: var(--text);
+  --accent: var(--md-sys-color-on-primary);
+  --on-accent: var(--md-sys-color-primary);
+  border-color: transparent;
+  border-radius: 1.75rem;
+  background: var(--md-sys-color-primary);
+  color: var(--text);
+}
+/* The primary color is light in dark mode and dark in light mode. */
+[data-material-you="dark"], [data-material-you="light"] section { color-scheme: dark; }
+[data-material-you="light"], [data-material-you="dark"] section { color-scheme: light; }
+[data-material-you] section option {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+[data-material-you] section ::placeholder { color: var(--muted); opacity: .75; }
+[data-material-you] .attention { border-color: var(--warn-page); }
+[data-material-you] :is(button, .button, nav a) { border-radius: 1.5rem; }
+[data-material-you] :is(nav a[aria-current], .quick [aria-pressed="true"]) {
+  border-color: transparent;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+/* Warnings need their own background to be readable on the primary color. */
+[data-material-you] :is(.amount.low, .status.check, .status.missing) {
+  padding: .125rem .625rem;
+  border-radius: 1rem;
+  background: var(--warn-page);
+}
+[data-material-you] :is(.danger, .status.missing) { background: var(--danger-page); }
+
 @media (max-width: 40rem) {
   body { padding: 0 .75rem 5rem; }
   nav {
