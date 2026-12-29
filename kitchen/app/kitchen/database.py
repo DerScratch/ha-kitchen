@@ -1,6 +1,8 @@
 """SQLite storage. The file lives in /data, which Home Assistant backs up."""
 
+import secrets
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -14,6 +16,91 @@ MIGRATIONS: list[tuple[str, ...]] = [
         "CREATE TABLE note (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL)",
     ),
     ("ALTER TABLE note ADD COLUMN saved_at TEXT",),
+    (
+        "DROP TABLE note",
+        "CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        """CREATE TABLE stockroom (
+            id INTEGER PRIMARY KEY,
+            key TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL
+        )""",
+        """INSERT INTO stockroom (key, name)
+            VALUES ('fridge', 'Fridge'), ('freezer', 'Freezer'), ('pantry', 'Pantry')""",
+        # A key is the name in the form used to compare names. See catalog.name_key.
+        """CREATE TABLE item (
+            id INTEGER PRIMARY KEY,
+            key TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            stockroom_id INTEGER NOT NULL REFERENCES stockroom,
+            tracking TEXT NOT NULL CHECK (tracking IN ('staple', 'measured', 'estimate')),
+            unit TEXT NOT NULL,
+            min_amount REAL NOT NULL,
+            rebuy_amount REAL NOT NULL,
+            track_expiry INTEGER NOT NULL
+        )""",
+        """CREATE TABLE item_alias (
+            key TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            item_id INTEGER NOT NULL REFERENCES item ON DELETE CASCADE
+        )""",
+        """CREATE TABLE item_tag (
+            item_id INTEGER NOT NULL REFERENCES item ON DELETE CASCADE,
+            tag TEXT NOT NULL,
+            PRIMARY KEY (item_id, tag)
+        )""",
+        # 1 unit = amount other_unit
+        """CREATE TABLE item_conversion (
+            item_id INTEGER NOT NULL REFERENCES item ON DELETE CASCADE,
+            unit TEXT NOT NULL,
+            amount REAL NOT NULL CHECK (amount > 0),
+            other_unit TEXT NOT NULL,
+            PRIMARY KEY (item_id, unit, other_unit)
+        )""",
+        # Estimated items have a level, all others an amount in the item's unit.
+        """CREATE TABLE stock (
+            id INTEGER PRIMARY KEY,
+            item_id INTEGER NOT NULL REFERENCES item ON DELETE CASCADE,
+            stockroom_id INTEGER NOT NULL REFERENCES stockroom,
+            amount REAL CHECK (amount > 0),
+            level TEXT CHECK (level IN ('plenty', 'low', 'empty')),
+            expires_on TEXT,
+            opened_on TEXT,
+            CHECK ((amount IS NULL) <> (level IS NULL))
+        )""",
+        "CREATE INDEX stock_item ON stock (item_id)",
+        """CREATE TABLE recipe (
+            id INTEGER PRIMARY KEY,
+            key TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL,
+            category TEXT NOT NULL,
+            servings REAL NOT NULL CHECK (servings > 0),
+            source TEXT NOT NULL
+        )""",
+        """CREATE TABLE recipe_tag (
+            recipe_id INTEGER NOT NULL REFERENCES recipe ON DELETE CASCADE,
+            tag TEXT NOT NULL,
+            PRIMARY KEY (recipe_id, tag)
+        )""",
+        """CREATE TABLE recipe_ingredient (
+            recipe_id INTEGER NOT NULL REFERENCES recipe ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            item_id INTEGER NOT NULL REFERENCES item,
+            amount REAL,
+            unit TEXT,
+            note TEXT NOT NULL,
+            optional INTEGER NOT NULL,
+            PRIMARY KEY (recipe_id, position)
+        )""",
+        "CREATE INDEX recipe_ingredient_item ON recipe_ingredient (item_id)",
+        """CREATE TABLE recipe_step (
+            recipe_id INTEGER NOT NULL REFERENCES recipe ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            timer_minutes REAL,
+            PRIMARY KEY (recipe_id, position)
+        )""",
+    ),
 ]
 
 
@@ -28,17 +115,25 @@ class DatabaseTooNewError(RuntimeError):
 class Database:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._lock = threading.Lock()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        """Open a connection whose changes are saved together, or not at all."""
-        connection = sqlite3.connect(self.path, autocommit=False)
-        try:
-            connection.row_factory = sqlite3.Row
-            with connection:
-                yield connection
-        finally:
-            connection.close()
+        """Open a connection whose changes are saved together, or not at all.
+
+        Only one is open at a time, so a change never works with outdated data.
+        """
+        with self._lock:
+            connection = sqlite3.connect(self.path, autocommit=True)
+            try:
+                connection.row_factory = sqlite3.Row
+                # This has no effect inside a transaction, so it comes first.
+                connection.execute("PRAGMA foreign_keys = ON")
+                connection.autocommit = False
+                with connection:
+                    yield connection
+            finally:
+                connection.close()
 
     def migrate(self) -> None:
         with self.connect() as connection:
@@ -66,13 +161,12 @@ class Database:
                 "SELECT version, first_started_at FROM version_history ORDER BY rowid DESC"
             ).fetchall()
 
-    def note(self) -> sqlite3.Row | None:
-        """Return the note. Its saved_at is empty if it was last saved before 0.1.2."""
+    def access_key(self) -> str:
+        """Return the key for the MCP server. It is created on first use."""
         with self.connect() as connection:
-            return connection.execute("SELECT text, saved_at FROM note").fetchone()
-
-    def save_note(self, text: str) -> None:
-        with self.connect() as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO note (id, text, saved_at) VALUES (1, ?, ?)", (text, now())
-            )
+            row = connection.execute("SELECT value FROM setting WHERE key = 'access_key'")
+            if found := row.fetchone():
+                return found["value"]
+            key = secrets.token_urlsafe(32)
+            connection.execute("INSERT INTO setting VALUES ('access_key', ?)", (key,))
+            return key

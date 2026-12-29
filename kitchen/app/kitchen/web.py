@@ -1,75 +1,466 @@
-"""Web UI, served inside Home Assistant through ingress."""
+"""Web UI, served inside Home Assistant through ingress, and the MCP server next to it."""
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
+from typing import Any
 
+from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
+from starlette.datastructures import FormData
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
-from starlette.routing import Route
+from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
-from starlette.types import ASGIApp, Receive, Scope, Send
 
+from . import catalog, recipes, stock
+from .access import MCP_PATH, RestrictAccess
+from .assistant import create_server
+from .catalog import Item
 from .database import Database
+from .discovery import announce
+from .errors import KitchenError, NotFoundError
+from .recipes import Ingredient, Recipe, Step
+from .units import COMMON_UNITS, Conversion, format_amount, normalize_unit
 
-# Home Assistant signs the user in and then forwards requests from this address.
-INGRESS_PROXY = "172.30.32.2"
-
-# Localhost is the container itself (its health check), or a developer's computer.
-ALLOWED_CLIENTS = {INGRESS_PROXY, "127.0.0.1"}
-
-MAX_NOTE_LENGTH = 1000
-
-templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+HERE = Path(__file__).parent
 
 
-class RestrictClients:
-    """Reject everyone not in ALLOWED_CLIENTS: the app has no login of its own."""
+def base_path(request: Request) -> str:
+    """Return the path below which ingress serves the app. It changes."""
+    return request.headers.get("X-Ingress-Path", "")
 
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            client = scope.get("client")
-            if client is None or client[0] not in ALLOWED_CLIENTS:
-                response = PlainTextResponse("Open Kitchen from Home Assistant.", 403)
-                await response(scope, receive, send)
-                return
-        await self.app(scope, receive, send)
+def input_number(value: float | None) -> str:
+    if value is None:
+        return ""
+    return f"{value:.3f}".rstrip("0").rstrip(".")
+
+
+def format_day(day: str) -> str:
+    return f"{date.fromisoformat(day):%-d %b %Y}"
+
+
+templates = Jinja2Templates(
+    directory=HERE / "templates",
+    context_processors=[lambda request: {"base": base_path(request)}],
+)
+templates.env.filters |= {"amount": format_amount, "number": input_number, "day": format_day}
+templates.env.trim_blocks = True
+templates.env.lstrip_blocks = True
+
+
+def text(form: FormData, name: str) -> str:
+    return str(form.get(name, "")).strip()
+
+
+def texts(form: FormData, name: str) -> list[str]:
+    return [str(value).strip() for value in form.getlist(name)]
+
+
+def number(value: str, what: str) -> float | None:
+    """Read a number typed by a person, who may use a decimal comma."""
+    if not value:
+        return None
+    try:
+        return float(value.replace(",", "."))
+    except ValueError:
+        raise KitchenError(f"{what}: '{value}' is not a number.") from None
+
+
+def required_number(value: str, what: str) -> float:
+    result = number(value, what)
+    if result is None:
+        raise KitchenError(f"{what} is missing.")
+    return result
+
+
+def item_from_form(form: FormData, item_id: int | None) -> Item:
+    rows = zip(
+        texts(form, "conversion_unit"),
+        texts(form, "conversion_amount"),
+        texts(form, "conversion_other"),
+        strict=True,
+    )
+    return Item(
+        id=item_id,
+        name=text(form, "name"),
+        stockroom=text(form, "stockroom"),
+        tracking=text(form, "tracking"),
+        # Estimated items have no unit field of their own.
+        unit=text(form, "unit") or "pcs",
+        tags=text(form, "tags").split(","),
+        aliases=text(form, "aliases").split(","),
+        min_amount=required_number(text(form, "min_amount") or "1", "Minimum"),
+        rebuy_amount=required_number(text(form, "rebuy_amount") or "1", "Buy"),
+        track_expiry="track_expiry" in form,
+        conversions=[
+            Conversion(unit, required_number(amount, "The amount of a conversion"), other)
+            for unit, amount, other in rows
+            if unit or amount or other
+        ],
+    )
+
+
+def recipe_from_form(form: FormData, recipe_id: int | None) -> Recipe:
+    ingredients = zip(
+        texts(form, "ingredient_item"),
+        texts(form, "ingredient_amount"),
+        texts(form, "ingredient_unit"),
+        texts(form, "ingredient_note"),
+        texts(form, "ingredient_optional"),
+        strict=True,
+    )
+    steps = zip(texts(form, "step_text"), texts(form, "step_timer"), strict=True)
+    return Recipe(
+        id=recipe_id,
+        title=text(form, "title"),
+        description=text(form, "description"),
+        category=text(form, "category"),
+        servings=required_number(text(form, "servings"), "Servings"),
+        source=text(form, "source"),
+        tags=text(form, "tags").split(","),
+        ingredients=[
+            Ingredient(name, number(amount, name), unit, note, bool(optional))
+            for name, amount, unit, note, optional in ingredients
+            if name or amount or note
+        ],
+        steps=[Step(step, number(timer, "Timer")) for step, timer in steps if step],
+    )
 
 
 def create_app(database: Database, version: str) -> Starlette:
-    def index(request: Request) -> Response:
+    server = create_server(database, version)
+
+    def page(request: Request, name: str, status_code: int = 200, **context: Any) -> Response:
         return templates.TemplateResponse(
-            request,
-            "index.html",
-            {
-                "version": version,
-                "history": database.version_history(),
-                "note": database.note(),
-                "max_note_length": MAX_NOTE_LENGTH,
-            },
+            request, name, {"version": version, **context}, status_code=status_code
         )
 
-    async def save_note(request: Request) -> Response:
-        async with request.form() as form:
-            text = str(form.get("note", "")).strip()
-        if len(text) > MAX_NOTE_LENGTH:
-            return PlainTextResponse("The note is too long.", 400)
-        database.save_note(text)
-        # Relative, because ingress serves the app below a path that changes.
-        return RedirectResponse("./", 303)
+    def go(request: Request, path: str) -> Response:
+        return RedirectResponse(base_path(request) + path, 303)
+
+    def show_error(request: Request, error: Exception) -> Response:
+        status = 404 if isinstance(error, NotFoundError) else 400
+        return page(request, "error.html", status, error=error)
+
+    # Stock
+
+    def stock_page(request: Request) -> Response:
+        with database.connect() as db:
+            rows = stock.overview(db)
+            rooms = [room["name"] for room in catalog.stockrooms(db)]
+        return page(
+            request,
+            "stock.html",
+            rooms=[(room, [row for row in rows if row["stockroom"] == room]) for room in rooms],
+            attention=[row for row in rows if row["expires_soon"]],
+        )
+
+    async def quick_change(request: Request) -> Response:
+        form = await request.form()
+        with database.connect() as db:
+            item = catalog.get_item(db, int(text(form, "item")))
+            room = text(form, "stockroom")
+            match text(form, "action"):
+                case "add":
+                    stock.add(db, item, 1, stockroom=room)
+                case "use":
+                    stock.use(db, item, 1, stockroom=room)
+                case level:
+                    stock.set_level(db, item, level, room)
+        return go(request, "/")
+
+    def count_page(request: Request) -> Response:
+        with database.connect() as db:
+            rows = stock.overview(db)
+            listed = {row["item"].id for row in rows}
+            rows += [
+                {"item": item, "stockroom": item.stockroom, "amount": 0, "level": None}
+                for item in catalog.items(db)
+                if item.id not in listed
+            ]
+            rooms = [room["name"] for room in catalog.stockrooms(db)]
+        rows.sort(key=lambda row: row["item"].name.casefold())
+        return page(
+            request,
+            "count.html",
+            rooms=[(room, [row for row in rows if row["stockroom"] == room]) for room in rooms],
+            levels=stock.LEVELS,
+        )
+
+    async def save_count(request: Request) -> Response:
+        form = await request.form()
+        rows = zip(
+            texts(form, "item"),
+            texts(form, "stockroom"),
+            texts(form, "was"),
+            texts(form, "now"),
+            strict=True,
+        )
+        with database.connect() as db:
+            for item_id, room, was, now in rows:
+                if now == was or not now:
+                    continue
+                item = catalog.get_item(db, int(item_id))
+                if item.tracking == catalog.ESTIMATE:
+                    stock.set_level(db, item, now, room)
+                else:
+                    stock.set_total(db, item, required_number(now, item.name), stockroom=room)
+        return go(request, "/")
+
+    async def update_entry(request: Request) -> Response:
+        form = await request.form()
+        entry_id = request.path_params["entry_id"]
+        with database.connect() as db:
+            item_id = stock.get_entry(db, entry_id)["item_id"]
+            if "delete" in form:
+                stock.delete_entry(db, entry_id)
+            else:
+                stock.update_entry(
+                    db,
+                    entry_id,
+                    amount=number(text(form, "amount"), "Amount"),
+                    stockroom=text(form, "stockroom"),
+                    expires_on=text(form, "expires_on"),
+                    opened_on=text(form, "opened_on"),
+                )
+        return go(request, f"/items/{item_id}")
+
+    # Items
+
+    def items_page(request: Request) -> Response:
+        with database.connect() as db:
+            return page(request, "items.html", items=catalog.items(db))
+
+    def item_page(request: Request) -> Response:
+        item_id = request.path_params["item_id"]
+        with database.connect() as db:
+            item = catalog.get_item(db, item_id)
+            return page(
+                request,
+                "item.html",
+                item=item,
+                entries=stock.entries(db, item_id),
+                total=stock.total(db, item_id),
+                recipes=catalog.recipes_using(db, item_id),
+                rooms=[room["name"] for room in catalog.stockrooms(db)],
+                levels=stock.LEVELS,
+            )
+
+    async def add_stock(request: Request) -> Response:
+        form = await request.form()
+        item_id = request.path_params["item_id"]
+        with database.connect() as db:
+            item = catalog.get_item(db, item_id)
+            room = text(form, "stockroom")
+            if item.tracking == catalog.ESTIMATE:
+                stock.set_level(db, item, text(form, "level"), room)
+            else:
+                stock.add(
+                    db,
+                    item,
+                    required_number(text(form, "amount"), "The amount"),
+                    normalize_unit(text(form, "unit")),
+                    room,
+                    text(form, "expires_on"),
+                )
+        return go(request, f"/items/{item_id}")
+
+    async def edit_item(request: Request) -> Response:
+        item_id = request.path_params.get("item_id")
+        error = None
+        item = None
+        if request.method == "POST":
+            form = await request.form()
+            try:
+                item = item_from_form(form, item_id)
+                with database.connect() as db:
+                    item_id = catalog.save_item(db, item)
+                return go(request, f"/items/{item_id}")
+            except NotFoundError:
+                raise
+            except KitchenError as caught:
+                error = caught
+        with database.connect() as db:
+            if item is None and item_id is not None:
+                item = catalog.get_item(db, item_id)
+            return page(
+                request,
+                "item_edit.html",
+                400 if error else 200,
+                item=item,
+                item_id=item_id,
+                error=error,
+                rooms=[room["name"] for room in catalog.stockrooms(db)],
+                units=COMMON_UNITS,
+                tags=sorted({tag for other in catalog.items(db) for tag in other.tags}),
+            )
+
+    def delete_item(request: Request) -> Response:
+        with database.connect() as db:
+            catalog.delete_item(db, request.path_params["item_id"])
+        return go(request, "/items")
+
+    # Recipes
+
+    def recipes_page(request: Request) -> Response:
+        with database.connect() as db:
+            return page(request, "recipes.html", recipes=recipes.recipe_list(db))
+
+    def scaled_recipe(request: Request, recipe: Recipe) -> Recipe:
+        servings = number(request.query_params.get("servings", ""), "Servings")
+        return recipe if servings is None else recipes.scale(recipe, servings)
+
+    def recipe_page(request: Request) -> Response:
+        with database.connect() as db:
+            original = recipes.get_recipe(db, request.path_params["recipe_id"])
+            recipe = scaled_recipe(request, original)
+            needs = {need.item.id: need for need in recipes.needs(db, recipe)}
+        return page(request, "recipe.html", recipe=recipe, original=original, needs=needs)
+
+    async def edit_recipe(request: Request) -> Response:
+        recipe_id = request.path_params.get("recipe_id")
+        error = None
+        recipe = None
+        unknown: list[str] = []
+        if request.method == "POST":
+            form = await request.form()
+            try:
+                recipe = recipe_from_form(form, recipe_id)
+                with database.connect() as db:
+                    unknown = recipes.unknown_items(db, recipe)
+                    if "create_items" in form:
+                        create_missing_items(db, recipe, unknown)
+                    recipe_id = recipes.save_recipe(db, recipe)
+                return go(request, f"/recipes/{recipe_id}")
+            except NotFoundError:
+                raise
+            except KitchenError as caught:
+                error = caught
+        with database.connect() as db:
+            if recipe is None and recipe_id is not None:
+                recipe = recipes.get_recipe(db, recipe_id)
+            known = recipes.recipe_list(db)
+            return page(
+                request,
+                "recipe_edit.html",
+                400 if error else 200,
+                recipe=recipe,
+                recipe_id=recipe_id,
+                error=error,
+                unknown=unknown,
+                items=catalog.items(db),
+                units=COMMON_UNITS,
+                categories=sorted({other["category"] for other in known} - {""}),
+            )
+
+    def create_missing_items(db: Any, recipe: Recipe, names: list[str]) -> None:
+        """Add ingredients to the catalog with simple defaults."""
+        rooms = [room["name"] for room in catalog.stockrooms(db)]
+        room = "Pantry" if "Pantry" in rooms else rooms[0]
+        units = {catalog.name_key(line.item): line.unit for line in recipe.ingredients}
+        for name in names:
+            unit = units[catalog.name_key(name)] or "pcs"
+            catalog.save_item(db, Item(name=name, stockroom=room, unit=unit))
+
+    def delete_recipe(request: Request) -> Response:
+        with database.connect() as db:
+            recipes.delete_recipe(db, request.path_params["recipe_id"])
+        return go(request, "/recipes")
+
+    def cook_page(request: Request) -> Response:
+        with database.connect() as db:
+            recipe = scaled_recipe(
+                request, recipes.get_recipe(db, request.path_params["recipe_id"])
+            )
+            needs = recipes.needs(db, recipe)
+        return page(request, "cook.html", recipe=recipe, needs=needs, levels=stock.LEVELS)
+
+    async def cook(request: Request) -> Response:
+        form = await request.form()
+        with database.connect() as db:
+            for item_id in texts(form, "item"):
+                item = catalog.get_item(db, int(item_id))
+                value = text(form, f"use-{item_id}")
+                if not value:
+                    continue
+                if item.tracking == catalog.ESTIMATE:
+                    stock.set_level(db, item, value)
+                else:
+                    stock.use(db, item, required_number(value, item.name))
+        return go(request, "/")
+
+    # Settings
+
+    def settings_page(request: Request) -> Response:
+        with database.connect() as db:
+            rooms = catalog.stockrooms(db)
+        return page(request, "settings.html", rooms=rooms, history=database.version_history())
+
+    async def save_stockroom(request: Request) -> Response:
+        form = await request.form()
+        room_id = request.path_params.get("room_id")
+        with database.connect() as db:
+            if "delete" in form:
+                catalog.delete_stockroom(db, room_id)
+            else:
+                catalog.save_stockroom(db, text(form, "name"), room_id)
+        return go(request, "/settings")
 
     def health(request: Request) -> Response:
         database.version_history()
         return JSONResponse({"status": "ok", "version": version})
 
+    mcp_app = server.streamable_http_app(
+        streamable_http_path=MCP_PATH,
+        stateless_http=True,
+        json_response=True,
+        # Every request needs the access key, which a website can't know. The app's host
+        # name differs between installations, so it can't be checked here.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        async with server.session_manager.run():
+            await asyncio.to_thread(announce, database.access_key())
+            yield
+
+    post = ["POST"]
+    both = ["GET", "POST"]
     return Starlette(
         routes=[
-            Route("/", index),
-            Route("/note", save_note, methods=["POST"]),
+            Route("/", stock_page),
+            Route("/stock/quick", quick_change, methods=post),
+            Route("/stock/count", count_page),
+            Route("/stock/count", save_count, methods=post),
+            Route("/stock/{entry_id:int}", update_entry, methods=post),
+            Route("/items", items_page),
+            Route("/items/new", edit_item, methods=both),
+            Route("/items/{item_id:int}", item_page),
+            Route("/items/{item_id:int}/edit", edit_item, methods=both),
+            Route("/items/{item_id:int}/stock", add_stock, methods=post),
+            Route("/items/{item_id:int}/delete", delete_item, methods=post),
+            Route("/recipes", recipes_page),
+            Route("/recipes/new", edit_recipe, methods=both),
+            Route("/recipes/{recipe_id:int}", recipe_page),
+            Route("/recipes/{recipe_id:int}/edit", edit_recipe, methods=both),
+            Route("/recipes/{recipe_id:int}/delete", delete_recipe, methods=post),
+            Route("/recipes/{recipe_id:int}/cook", cook_page),
+            Route("/recipes/{recipe_id:int}/cook", cook, methods=post),
+            Route("/settings", settings_page),
+            Route("/settings/stockrooms", save_stockroom, methods=post),
+            Route("/settings/stockrooms/{room_id:int}", save_stockroom, methods=post),
             Route("/health", health),
+            Mount("/static", StaticFiles(directory=HERE / "static")),
+            *mcp_app.routes,
         ],
-        middleware=[Middleware(RestrictClients)],
+        middleware=[Middleware(RestrictAccess, database=database)],
+        exception_handlers={KitchenError: show_error},
+        lifespan=lifespan,
     )

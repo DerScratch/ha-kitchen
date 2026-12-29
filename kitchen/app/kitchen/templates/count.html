@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "stock" %}
+{% block title %}Count stock{% endblock %}
+{% block main %}
+<h1>Count stock</h1>
+<p>Go through each stockroom and correct what differs. For staples, count unopened packages only.</p>
+{% if rooms | map(attribute=1) | select | list %}
+{{ ui.search("Search items") }}
+{% else %}
+<p class="empty">There are no items yet. <a href="{{ base }}/items/new">Add the first one.</a></p>
+{% endif %}
+<form method="post">
+  {% for room, rows in rooms if rows %}
+  <section data-group>
+    <h2>{{ room }}</h2>
+    <ul>
+      {% for row in rows %}
+      {% set item = row.item %}
+      {% set was = row.level or "" if item.tracking == "estimate" else row.amount | number %}
+      <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+        <label class="grow" for="count-{{ item.id }}-{{ loop.index }}-{{ room }}">{{ item.name }}</label>
+        <input type="hidden" name="item" value="{{ item.id }}">
+        <input type="hidden" name="stockroom" value="{{ room }}">
+        <input type="hidden" name="was" value="{{ was }}">
+        {% if item.tracking == "estimate" %}
+        <select id="count-{{ item.id }}-{{ loop.index }}-{{ room }}" name="now">
+          {% if not was %}<option value="">not set</option>{% endif %}
+          {{ ui.options(levels, was) }}
+        </select>
+        {% else %}
+        <input id="count-{{ item.id }}-{{ loop.index }}-{{ room }}" class="number" name="now" value="{{ was }}" inputmode="decimal" autocomplete="off">
+        <span class="unit">{{ item.unit }}</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  <div class="actions sticky">
+    <button class="primary">Save count</button>
+    <a class="button" href="{{ base }}/">Cancel</a>
+  </div>
+</form>
+{% endblock %}

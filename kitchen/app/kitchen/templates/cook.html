@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "recipes" %}
+{% block title %}Take out of stock{% endblock %}
+{% block main %}
+<h1>Take out of stock</h1>
+<p>{{ recipe.title }}, {{ recipe.servings | amount }} servings. Correct what differs. Nothing changes until you confirm.</p>
+<form method="post">
+  <section>
+    <ul>
+      {% for need in needs %}
+      {% set item = need.item %}
+      <li>
+        <input type="hidden" name="item" value="{{ item.id }}">
+        <label class="grow" for="use-{{ item.id }}">{{ item.name }}
+          <span class="muted">{{ need.in_stock }} in stock{% if need.optional %}, optional{% endif %}</span>
+          {% if need.reason and item.tracking == "measured" %}<span class="chip warn">{{ need.reason }}</span>{% endif %}
+        </label>
+        {% if item.tracking == "estimate" %}
+        <select id="use-{{ item.id }}" name="use-{{ item.id }}">
+          <option value="">Still {{ need.in_stock }}</option>
+          {% for level in levels if level != need.in_stock %}<option value="{{ level }}">Now {{ level }}</option>{% endfor %}
+        </select>
+        {% elif item.tracking == "staple" %}
+        <label class="checkbox"><input id="use-{{ item.id }}" type="checkbox" name="use-{{ item.id }}" value="1"> Opened a new one</label>
+        {% else %}
+        <input id="use-{{ item.id }}" class="number" name="use-{{ item.id }}" value="{{ '' if need.optional else need.amount | number }}" inputmode="decimal" autocomplete="off" placeholder="0">
+        <span class="unit">{{ item.unit }}</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  <div class="actions">
+    <button class="primary">Take out of stock</button>
+    <a class="button" href="{{ base }}/recipes/{{ recipe.id }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

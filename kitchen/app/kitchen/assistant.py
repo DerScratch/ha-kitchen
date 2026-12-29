@@ -1,0 +1,493 @@
+"""MCP server that lets AI assistants manage the catalog, stock and recipes."""
+
+from collections.abc import Callable
+from dataclasses import replace
+from functools import wraps
+from sqlite3 import Connection
+from typing import Annotated, Any, Literal
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import Tool, ToolAnnotations
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import catalog, recipes, stock
+from .database import Database
+from .errors import KitchenError
+from .units import STANDARD_UNITS, Conversion, format_amount, normalize_unit
+
+INSTRUCTIONS = f"""\
+Kitchen holds one household's item catalog, stock and recipes.
+
+Adding a recipe:
+1. Rewrite it as the user wants it. Use metric units and short, clear steps. Set servings
+   to what one batch really makes: the user usually cooks for 2 to 3 days and likes
+   amounts that use up whole packages.
+2. Match every ingredient to the catalog with find_items. Put preparation such as "finely
+   chopped" in the ingredient's note, not in the item name.
+3. Show the user the finished recipe and the items you would add. Save only once they agree.
+4. Create missing items with create_items, then save with create_recipe.
+
+Items are generic products ("Onion", not "2 chopped onions"), in the language the catalog
+already uses. How an item is tracked:
+- staple: always kept in reserve, like milk, oil or salt. Only unopened packages count, in
+  a unit such as carton or bottle. Opening one takes it out of stock.
+- measured: an exact amount, like 10 pcs of onions or 500 g of minced meat.
+- estimate: only plenty, low or empty, for things nobody wants to count.
+Turn on track_expiry only for things that spoil, mainly meat and dairy.
+
+Units: {", ".join(STANDARD_UNITS)}, or any singular word such as pcs, can, clove or
+bunch. Weights and volumes convert by themselves. If a recipe uses another kind of unit than
+the item, give the item a conversion, such as 1 pcs = 150 g for onions.
+
+Never take ingredients out of stock on your own. After the user has cooked, propose the
+changes from check_recipe and call change_stock once they confirm.
+"""
+
+READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+CREATE = ToolAnnotations(destructive_hint=False, open_world_hint=False)
+CHANGE = ToolAnnotations(destructive_hint=True, open_world_hint=False)
+
+Tracking = Literal["staple", "measured", "estimate"]
+Level = Literal["plenty", "low", "empty"]
+
+
+class Input(BaseModel):
+    # A misspelled field must not be dropped without anyone noticing.
+    model_config = ConfigDict(extra="forbid")
+
+
+class ConversionInput(Input):
+    """1 unit = amount other_unit, such as 1 carton = 1000 ml."""
+
+    unit: str
+    amount: float
+    other_unit: str
+
+
+class ItemInput(Input):
+    name: str
+    stockroom: Annotated[str, Field(description="Where it is normally kept, from kitchen_setup")]
+    tracking: Tracking
+    unit: Annotated[str, Field(description="Unit in which stock is counted. For staples: package")]
+    tags: Annotated[list[str], Field(description="Such as vegetable, meat, dairy")] = []
+    aliases: Annotated[
+        list[str], Field(description="Other names for it, for example in another language")
+    ] = []
+    min_amount: Annotated[
+        float, Field(description="Staples: restock when fewer unopened packages are left")
+    ] = 1
+    rebuy_amount: Annotated[float, Field(description="Staples: packages to buy at once")] = 1
+    track_expiry: bool = False
+    conversions: list[ConversionInput] = []
+
+
+class ItemChanges(Input):
+    """Only the fields to change. Lists replace the old list."""
+
+    name: str | None = None
+    stockroom: str | None = None
+    tracking: Tracking | None = None
+    unit: str | None = None
+    tags: list[str] | None = None
+    aliases: list[str] | None = None
+    min_amount: float | None = None
+    rebuy_amount: float | None = None
+    track_expiry: bool | None = None
+    conversions: list[ConversionInput] | None = None
+
+
+class IngredientInput(Input):
+    item: Annotated[str, Field(description="Name or alias of a catalog item")]
+    amount: Annotated[float | None, Field(description="Leave out for 'to taste'")] = None
+    unit: Annotated[str | None, Field(description="pcs if left out")] = None
+    note: Annotated[str, Field(description="Such as 'finely chopped' or 'for the sauce'")] = ""
+    optional: bool = False
+
+
+class StepInput(Input):
+    text: str
+    timer_minutes: Annotated[
+        float | None, Field(description="Only if the step needs a timer. One timer per step")
+    ] = None
+
+
+class RecipeInput(Input):
+    title: str
+    servings: float
+    ingredients: list[IngredientInput]
+    steps: list[StepInput]
+    description: str = ""
+    category: Annotated[str, Field(description="Such as Main, Soup, Dessert or Cocktail")] = ""
+    tags: list[str] = []
+    source: Annotated[str, Field(description="Link or book the recipe comes from")] = ""
+
+
+class RecipeChanges(Input):
+    """Only the fields to change. Lists replace the whole old list."""
+
+    title: str | None = None
+    servings: Annotated[
+        float | None, Field(description="Does not rescale the ingredients: send those too")
+    ] = None
+    ingredients: list[IngredientInput] | None = None
+    steps: list[StepInput] | None = None
+    description: str | None = None
+    category: str | None = None
+    tags: list[str] | None = None
+    source: str | None = None
+
+
+class StockChange(Input):
+    item: Annotated[str, Field(description="Name or alias of a catalog item")]
+    action: Annotated[
+        Literal["add", "use", "set"],
+        Field(description="set corrects the total after counting, or sets the level"),
+    ]
+    amount: Annotated[
+        float | None, Field(description="For staple and measured items. Opened a staple: use 1")
+    ] = None
+    unit: Annotated[str | None, Field(description="The item's own unit if left out")] = None
+    level: Annotated[Level | None, Field(description="For estimated items, with set")] = None
+    stockroom: Annotated[
+        str | None, Field(description="Only if it differs from the item's stockroom")
+    ] = None
+    expires_on: Annotated[str | None, Field(description="With add, as 2026-12-31")] = None
+
+
+def simplify_schema(schema: Any, definitions: dict[str, Any]) -> Any:
+    """Write a tool's input schema so that it survives the way through Home Assistant.
+
+    Home Assistant converts schemas to its own format and back. On the way it drops
+    references to definitions, and the type of numbers, but it keeps descriptions.
+    """
+    if isinstance(schema, list):
+        return [simplify_schema(part, definitions) for part in schema]
+    if not isinstance(schema, dict):
+        return schema
+    if reference := schema.get("$ref"):
+        definition = definitions[reference.removeprefix("#/$defs/")]
+        return simplify_schema(
+            definition | {k: v for k, v in schema.items() if k != "$ref"}, definitions
+        )
+    simple = {
+        key: {name: simplify_schema(part, definitions) for name, part in value.items()}
+        if key == "properties"
+        else simplify_schema(value, definitions)
+        for key, value in schema.items()
+        if key != "$defs" and not (key == "title" and isinstance(value, str))
+    }
+    kinds = {simple.get("type"), *(part.get("type") for part in simple.get("anyOf", []))}
+    if kinds & {"number", "integer"}:
+        simple["description"] = f"Number. {simple.get('description', '')}".strip()
+    return simple
+
+
+class KitchenServer(MCPServer):
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        return [
+            tool.model_copy(
+                update={
+                    "input_schema": simplify_schema(
+                        tool.input_schema, tool.input_schema.get("$defs", {})
+                    )
+                }
+            )
+            for tool in tools
+        ]
+
+
+def create_server(database: Database, version: str) -> MCPServer:
+    server = KitchenServer(
+        "kitchen", title="Kitchen", version=version, instructions=INSTRUCTIONS, log_level=None
+    )
+
+    def tool(annotations: ToolAnnotations) -> Callable:
+        """Register a tool whose expected errors reach the assistant."""
+
+        def decorator(function: Callable) -> Callable:
+            @wraps(function)
+            def wrapper(*args: Any, **kwargs: Any) -> Any:
+                try:
+                    return function(*args, **kwargs)
+                except KitchenError as error:
+                    unchanged = "" if annotations is READ else " Nothing was changed."
+                    raise ToolError(f"{error}{unchanged}") from error
+
+            return server.tool(annotations=annotations, structured_output=False)(wrapper)
+
+        return decorator
+
+    @tool(READ)
+    def kitchen_setup() -> dict[str, Any]:
+        """Call this first: how to use Kitchen, its stockrooms, and the tags in use."""
+        with database.connect() as db:
+            all_recipes = recipes.recipe_list(db)
+            return {
+                # Home Assistant does not pass on the instructions of an MCP server.
+                "guide": INSTRUCTIONS,
+                "stockrooms": [room["name"] for room in catalog.stockrooms(db)],
+                "item_tags": sorted({tag for item in catalog.items(db) for tag in item.tags}),
+                "recipe_tags": sorted({tag for recipe in all_recipes for tag in recipe["tags"]}),
+                "recipe_categories": sorted({recipe["category"] for recipe in all_recipes} - {""}),
+            }
+
+    @tool(READ)
+    def find_items(names: list[str] | None = None, tag: str | None = None) -> dict[str, Any]:
+        """Look up catalog items by name or alias, or list all of them.
+
+        Pass every ingredient of a recipe at once. Names that are not in the catalog are
+        returned under not_found, with similar items that may be the same thing.
+        """
+        with database.connect() as db:
+            not_found = []
+            if names is None:
+                found = catalog.items(db)
+            else:
+                found = []
+                for name in names:
+                    item_id = catalog.find_item_id(db, name)
+                    if item_id is None:
+                        similar = catalog.similar_names(db, name)
+                        not_found.append({"name": name, "similar": similar})
+                    elif item_id not in [item.id for item in found]:
+                        found.append(catalog.get_item(db, item_id))
+            if tag:
+                found = [item for item in found if tag.lower() in item.tags]
+            return {"items": [item_data(item) for item in found], "not_found": not_found}
+
+    @tool(CREATE)
+    def create_items(items: list[ItemInput]) -> dict[str, Any]:
+        """Add items to the catalog. Either all of them are added or none."""
+        with database.connect() as db:
+            ids = [catalog.save_item(db, to_item(item)) for item in items]
+            return {"created": [item_data(catalog.get_item(db, item_id)) for item_id in ids]}
+
+    @tool(CHANGE)
+    def update_item(name: str, changes: ItemChanges) -> dict[str, Any]:
+        """Change a catalog item."""
+        with database.connect() as db:
+            item = replace(catalog.item_by_name(db, name), **changed_fields(changes))
+            catalog.save_item(db, item)
+            return item_data(catalog.get_item(db, item.id))
+
+    @tool(CHANGE)
+    def delete_item(name: str) -> str:
+        """Delete a catalog item and its stock. Not possible while a recipe uses it."""
+        with database.connect() as db:
+            item = catalog.item_by_name(db, name)
+            catalog.delete_item(db, item.id)
+            return f"Deleted '{item.name}'."
+
+    @tool(READ)
+    def list_recipes(
+        search: str | None = None, tag: str | None = None, category: str | None = None
+    ) -> dict[str, Any]:
+        """List recipes without ingredients and steps. The search looks at titles."""
+        with database.connect() as db:
+            return {
+                "recipes": [
+                    recipe
+                    for recipe in recipes.recipe_list(db)
+                    if (not search or search.casefold() in recipe["title"].casefold())
+                    and (not tag or tag.lower() in recipe["tags"])
+                    and (not category or category.casefold() == recipe["category"].casefold())
+                ]
+            }
+
+    @tool(READ)
+    def get_recipe(recipe_id: int, servings: float | None = None) -> dict[str, Any]:
+        """Get a whole recipe, scaled if you pass servings."""
+        with database.connect() as db:
+            recipe = recipes.get_recipe(db, recipe_id)
+            return recipe_data(recipes.scale(recipe, servings) if servings else recipe)
+
+    @tool(CREATE)
+    def create_recipe(recipe: RecipeInput) -> dict[str, Any]:
+        """Save a new recipe. All ingredients must be in the catalog already."""
+        with database.connect() as db:
+            new = recipes.Recipe(**recipe_fields(recipe.model_dump()))
+            return recipe_data(recipes.get_recipe(db, recipes.save_recipe(db, new)))
+
+    @tool(CHANGE)
+    def update_recipe(recipe_id: int, changes: RecipeChanges) -> dict[str, Any]:
+        """Change a recipe. Get it first if you change ingredients or steps."""
+        with database.connect() as db:
+            fields = recipe_fields(changes.model_dump(exclude_none=True))
+            recipes.save_recipe(db, replace(recipes.get_recipe(db, recipe_id), **fields))
+            return recipe_data(recipes.get_recipe(db, recipe_id))
+
+    @tool(CHANGE)
+    def delete_recipe(recipe_id: int) -> str:
+        """Delete a recipe for good."""
+        with database.connect() as db:
+            title = recipes.get_recipe(db, recipe_id).title
+            recipes.delete_recipe(db, recipe_id)
+            return f"Deleted '{title}'."
+
+    @tool(READ)
+    def check_recipe(recipe_id: int, servings: float | None = None) -> dict[str, Any]:
+        """Compare a recipe with the stock.
+
+        Status "check" means that the user has to look, for the given reason. "uses" is what
+        cooking takes out of a measured item, in the item's unit.
+        """
+        with database.connect() as db:
+            recipe = recipes.get_recipe(db, recipe_id)
+            recipe = recipes.scale(recipe, servings) if servings else recipe
+            return {
+                "title": recipe.title,
+                "servings": recipe.servings,
+                "items": [
+                    {
+                        "item": need.item.name,
+                        "tracking": need.item.tracking,
+                        "status": need.status,
+                        "reason": need.reason,
+                        "in_stock": need.in_stock,
+                        "uses": rounded(need.amount),
+                        "unit": need.item.unit,
+                        "optional": need.optional,
+                    }
+                    for need in recipes.needs(db, recipe)
+                ],
+            }
+
+    @tool(READ)
+    def get_stock(
+        stockroom: str | None = None, tag: str | None = None, attention_only: bool = False
+    ) -> dict[str, Any]:
+        """List what is in stock.
+
+        attention_only returns what is low, has run out, has expired or expires soon.
+        """
+        with database.connect() as db:
+            if stockroom:
+                catalog.stockroom_id(db, stockroom)
+            return {
+                "stock": [
+                    {
+                        "item": row["item"].name,
+                        "stockroom": row["stockroom"],
+                        "tracking": row["item"].tracking,
+                        "in_stock": stock.describe(row["item"], row["amount"], row["level"]),
+                        "low": row["low"],
+                        "expires_on": row["expires_on"],
+                        "expired": row["expired"],
+                        "opened_on": row["opened_on"],
+                    }
+                    for row in stock.overview(db)
+                    if (not stockroom or row["stockroom"].casefold() == stockroom.casefold())
+                    and (not tag or tag.lower() in row["item"].tags)
+                    and (not attention_only or row["low"] or row["expires_soon"])
+                ]
+            }
+
+    @tool(CHANGE)
+    def change_stock(changes: list[StockChange]) -> dict[str, Any]:
+        """Add, use or correct stock. Either all changes are made or none."""
+        with database.connect() as db:
+            results = []
+            for change in changes:
+                item = catalog.item_by_name(db, change.item)
+                missing = apply_change(db, item, change)
+                amount = stock.total(db, item.id)
+                level = stock.level(db, item.id) if item.tracking == catalog.ESTIMATE else None
+                result = {"item": item.name, "in_stock": stock.describe(item, amount, level)}
+                if missing:
+                    result["note"] = (
+                        "The recorded stock was "
+                        f"{format_amount(missing)} {item.unit} too small for this."
+                    )
+                results.append(result)
+            return {"changed": results}
+
+    return server
+
+
+def apply_change(db: Connection, item: catalog.Item, change: StockChange) -> float:
+    """Make the change and return how much was missing from the recorded stock."""
+    if change.level is not None:
+        if change.action != "set" or change.amount is not None:
+            raise KitchenError(f"'{item.name}': use a level only with set and without an amount.")
+        stock.set_level(db, item, change.level, change.stockroom)
+        return 0
+    if change.amount is None:
+        raise KitchenError(f"'{item.name}': the amount or level is missing.")
+    if change.expires_on and change.action != "add":
+        raise KitchenError(f"'{item.name}': an expiry date is only possible with add.")
+    unit = normalize_unit(change.unit or "")
+    if change.action == "add":
+        stock.add(db, item, change.amount, unit, change.stockroom, change.expires_on)
+    elif change.action == "set":
+        stock.set_total(db, item, change.amount, unit, change.stockroom)
+    else:
+        return stock.use(db, item, change.amount, unit, change.stockroom)
+    return 0
+
+
+def rounded(amount: float | None) -> float | None:
+    return None if amount is None else round(amount, 3)
+
+
+def to_item(data: ItemInput) -> catalog.Item:
+    fields = data.model_dump()
+    fields["conversions"] = [Conversion(**conversion) for conversion in fields["conversions"]]
+    return catalog.Item(**fields)
+
+
+def changed_fields(changes: ItemChanges) -> dict[str, Any]:
+    fields = changes.model_dump(exclude_none=True)
+    if "conversions" in fields:
+        fields["conversions"] = [Conversion(**conversion) for conversion in fields["conversions"]]
+    return fields
+
+
+def recipe_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    if "ingredients" in fields:
+        fields["ingredients"] = [recipes.Ingredient(**line) for line in fields["ingredients"]]
+    if "steps" in fields:
+        fields["steps"] = [recipes.Step(**step) for step in fields["steps"]]
+    return fields
+
+
+def item_data(item: catalog.Item) -> dict[str, Any]:
+    data = {
+        "name": item.name,
+        "stockroom": item.stockroom,
+        "tracking": item.tracking,
+        "unit": item.unit,
+        "tags": item.tags,
+        "aliases": item.aliases,
+        "track_expiry": item.track_expiry,
+        "conversions": [conversion._asdict() for conversion in item.conversions],
+    }
+    if item.tracking == catalog.STAPLE:
+        data |= {"min_amount": item.min_amount, "rebuy_amount": item.rebuy_amount}
+    return data
+
+
+def recipe_data(recipe: recipes.Recipe) -> dict[str, Any]:
+    return {
+        "id": recipe.id,
+        "title": recipe.title,
+        "description": recipe.description,
+        "category": recipe.category,
+        "tags": recipe.tags,
+        "servings": recipe.servings,
+        "source": recipe.source,
+        "ingredients": [
+            {
+                "item": line.item,
+                "amount": rounded(line.amount),
+                "unit": line.unit,
+                "note": line.note,
+                "optional": line.optional,
+            }
+            for line in recipe.ingredients
+        ],
+        "steps": [
+            {"text": step.text, "timer_minutes": step.timer_minutes} for step in recipe.steps
+        ],
+    }

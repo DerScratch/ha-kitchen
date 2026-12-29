@@ -1,10 +1,47 @@
 # Kitchen
 
-Recipes, pantry stock and meal planning. This first version only proves that
-installing, updating and backing up work.
+A catalog of your groceries, what you have in stock, and your recipes. Meal planning,
+shopping and timers follow in later versions.
 
 Open **Kitchen** from the app page, or turn on **Show in sidebar** there. There is
 nothing to configure and no separate login.
+
+## Items
+
+Every ingredient and everything you buy is an item. How it is tracked decides how much
+work it is:
+
+- **Staple**, such as milk or oil: only unopened packages count. Press **Opened** when you
+  open one.
+- **Measured**, such as 10 onions or 500 g of minced meat: an exact amount.
+- **Estimate**, such as rice: plenty, low or empty.
+
+Turn on **Track expiry dates** for items that spoil. Kitchen shows them under **Use soon**
+from three days before they expire.
+
+Weights convert to weights and volumes to volumes. If a recipe uses another kind of unit
+than the item, add a conversion to the item, such as 1 carton = 1000 ml or 1 pcs = 150 g.
+
+## Stock
+
+**Count stock** lists every item by stockroom, for a quick check once a week. After
+cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
+and nothing changes until you confirm.
+
+## Connect Claude
+
+Claude can import and change recipes, items and stock through Home Assistant.
+
+1. In Home Assistant, open **Settings > Devices & services**. Kitchen appears under
+   **Discovered** as a Model Context Protocol Client. Add it.
+2. Open the **Model Context Protocol** integration (the server, not the client) and copy
+   the individual URL of Kitchen. Home Assistant must be reachable from the internet, for
+   example through Home Assistant Link.
+3. In Claude, add a custom connector with that URL and sign in with an administrator
+   account of Home Assistant.
+
+This URL can read and change Kitchen. The settings of the main URL, such as **Read-only**,
+do not apply to it. After an app update, new tools can take up to 30 minutes to appear.
 
 ## Backups
 

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "recipes" %}
+{% block title %}Recipes{% endblock %}
+{% block main %}
+<header>
+  <h1>Recipes</h1>
+  <a class="button primary" href="{{ base }}/recipes/new">Add recipe</a>
+</header>
+{% if recipes %}
+{{ ui.search("Search by title, category or tag") }}
+{% for category, group in recipes | groupby("category") %}
+<section data-group>
+  <h2>{{ category or "No category" }}</h2>
+  <ul>
+    {% for recipe in group %}
+    <li data-text="{{ ([recipe.title, recipe.category] + recipe.tags) | join(' ') }}">
+      <div class="grow">
+        <a href="{{ base }}/recipes/{{ recipe.id }}">{{ recipe.title }}</a>
+        {% for tag in recipe.tags %}<span class="chip">{{ tag }}</span>{% endfor %}
+      </div>
+      <span class="muted">{{ recipe.servings | amount }} servings</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% else %}
+<p class="empty">No recipes yet. Add one here, or let Claude import it once it is connected.</p>
+{% endif %}
+{% endblock %}

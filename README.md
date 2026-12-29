@@ -2,8 +2,9 @@
 
 Manage recipes, track pantry stock, best-by dates and more in Home Assistant.
 
-The current version is a small foundation that proves installing, updating and backing
-up. Recipes and stock follow.
+It has an item catalog, stock and recipes, and AI assistants such as Claude can import
+recipes through Home Assistant. Meal planning, shopping and timers follow. How to use it is
+in the [documentation](kitchen/DOCS.md).
 
 ## Install
 
@@ -38,4 +39,5 @@ cd kitchen/app
 KITCHEN_DATA_DIR=../../data python -m kitchen
 ```
 
-Then open <http://localhost:8099>. `tests/smoke_test.sh IMAGE` checks a built image.
+Then open <http://localhost:8099>. The MCP server is at `/mcp` and needs the access key from
+the `setting` table as a bearer token. `tests/smoke_test.sh IMAGE` checks a built image.

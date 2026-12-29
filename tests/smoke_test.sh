@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Start the image, save a note, replace the container as an update does, and
-# check that the note is still there. Usage: smoke_test.sh IMAGE
+# Start the image, add a stockroom, replace the container as an update does, and
+# check that it is still there. Usage: smoke_test.sh IMAGE
 set -euo pipefail
 
 image="$1"
@@ -34,13 +34,13 @@ print(urllib.request.urlopen(f"http://127.0.0.1:8099/{path}", data).read().decod
 }
 
 start 0.0.1
-request note "note=survives-updates" >/dev/null
+request settings/stockrooms "name=survives-updates" >/dev/null
 docker stop "${name}" >/dev/null
 docker rm "${name}" >/dev/null
 
 start 0.0.2
-page="$(request "")"
-for expected in survives-updates "<span>0.0.1</span>" "<span>0.0.2</span>"; do
+page="$(request settings)"
+for expected in survives-updates ">0.0.1</span>" ">0.0.2</span>"; do
   grep -qF "${expected}" <<< "${page}" || { echo "Missing: ${expected}"; exit 1; }
 done
 echo "Data survived the update"

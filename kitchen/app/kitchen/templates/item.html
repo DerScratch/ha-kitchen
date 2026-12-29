@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "items" %}
+{% set estimate = item.tracking == "estimate" %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block main %}
+<header>
+  <h1>{{ item.name }}</h1>
+  <a class="button" href="{{ base }}/items/{{ item.id }}/edit">Edit item</a>
+</header>
+<p>
+  {% if item.tracking == "staple" %}
+  Staple, counted in unopened {{ item.unit }}. Restock below {{ item.min_amount | amount }}, buy {{ item.rebuy_amount | amount }}.
+  {% elif estimate %}
+  Estimated as plenty, low or empty.
+  {% else %}
+  Measured in {{ item.unit }}.
+  {% endif %}
+  {% if item.aliases %}Also called {{ item.aliases | join(", ") }}.{% endif %}
+  {% for conversion in item.conversions %}
+  1 {{ conversion.unit }} = {{ conversion.amount | amount }} {{ conversion.other_unit }}.
+  {% endfor %}
+</p>
+{% if item.tags %}<p>{% for tag in item.tags %}<span class="chip">{{ tag }}</span> {% endfor %}</p>{% endif %}
+
+<section>
+  <h2>In stock{% if not estimate %}: {{ total | amount }} {{ item.unit }}{% endif %}</h2>
+  {% for entry in entries %}
+  <form method="post" action="{{ base }}/stock/{{ entry.id }}" class="fields entry">
+    {% if estimate %}
+    <p class="amount">{{ entry.level }}</p>
+    {% else %}
+    <label>Amount ({{ item.unit }})<input name="amount" value="{{ entry.amount | number }}" inputmode="decimal" autocomplete="off"></label>
+    {% endif %}
+    <label>Stockroom<select name="stockroom">{{ ui.options(rooms, entry.stockroom) }}</select></label>
+    {% if item.track_expiry or entry.expires_on or entry.opened_on %}
+    <label>Expires<input type="date" name="expires_on" value="{{ entry.expires_on or '' }}"></label>
+    <label>Opened<input type="date" name="opened_on" value="{{ entry.opened_on or '' }}"></label>
+    {% endif %}
+    <div class="actions">
+      <button>Save</button>
+      <button name="delete" value="1" class="danger">Remove</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="muted">Nothing in stock.</p>
+  {% endfor %}
+</section>
+
+<section>
+  <h2>{{ "Set level" if estimate else "Add to stock" }}</h2>
+  <form method="post" action="{{ base }}/items/{{ item.id }}/stock" class="fields">
+    {% if estimate %}
+    <label>Level<select name="level">{{ ui.options(levels, "plenty") }}</select></label>
+    {% else %}
+    <label>Amount<input name="amount" inputmode="decimal" autocomplete="off" required></label>
+    <label>Unit<input name="unit" value="{{ item.unit }}" autocapitalize="none"></label>
+    {% endif %}
+    <label>Stockroom<select name="stockroom">{{ ui.options(rooms, item.stockroom) }}</select></label>
+    {% if item.track_expiry %}
+    <label>Expires<input type="date" name="expires_on"></label>
+    {% endif %}
+    <div class="actions"><button class="primary">{{ "Set level" if estimate else "Add" }}</button></div>
+  </form>
+</section>
+
+{% if recipes %}
+<section>
+  <h2>Used in</h2>
+  <ul>
+    {% for recipe in recipes %}
+    <li><a href="{{ base }}/recipes/{{ recipe.id }}">{{ recipe.title }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

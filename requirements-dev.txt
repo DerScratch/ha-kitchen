@@ -2,3 +2,5 @@
 httpx2==2.18.4
 pytest==9.2.0
 ruff==0.17.8
+# The schema library of Home Assistant, to test how it passes on the AI tools.
+probatio==0.13.0

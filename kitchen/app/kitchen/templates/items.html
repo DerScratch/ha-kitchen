@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "items" %}
+{% block title %}Items{% endblock %}
+{% block main %}
+<header>
+  <h1>Items</h1>
+  <a class="button primary" href="{{ base }}/items/new">Add item</a>
+</header>
+{% if items %}
+{{ ui.search("Search by name or tag") }}
+<section data-group>
+  <ul>
+    {% for item in items %}
+    <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+      <div class="grow">
+        <a href="{{ base }}/items/{{ item.id }}">{{ item.name }}</a>
+        {% for tag in item.tags %}<span class="chip">{{ tag }}</span>{% endfor %}
+      </div>
+      <span class="muted">{{ item.stockroom }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<p class="empty">No items yet. Items are what your recipes use and what you buy, such as onions or milk.</p>
+{% endif %}
+{% endblock %}
