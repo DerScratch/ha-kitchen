@@ -34,7 +34,7 @@ pip install -r requirements-dev.txt
 pytest
 mkdir -p data
 cd kitchen/app
-KITCHEN_DATA_DIR=../../data KITCHEN_ALLOWED_CLIENT=127.0.0.1 python -m kitchen
+KITCHEN_DATA_DIR=../../data python -m kitchen
 ```
 
 Then open <http://localhost:8099>. `tests/smoke_test.sh IMAGE` checks a built image.

@@ -16,9 +16,9 @@ trap cleanup EXIT
 
 start() {
   docker run -d --name "${name}" -v "${volume}:/data" \
-    -e KITCHEN_ALLOWED_CLIENT=127.0.0.1 -e KITCHEN_VERSION="$1" "${image}" >/dev/null
+    -e KITCHEN_VERSION="$1" "${image}" >/dev/null
   for _ in {1..30}; do
-    if [[ "$(request health 2>/dev/null)" == *"\"$1\""* ]]; then return; fi
+    if [[ "$(docker inspect -f '{{.State.Health.Status}}' "${name}")" == healthy ]]; then return; fi
     sleep 1
   done
   echo "Version $1 did not start"

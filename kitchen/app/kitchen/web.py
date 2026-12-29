@@ -15,29 +15,31 @@ from .database import Database
 # Home Assistant signs the user in and then forwards requests from this address.
 INGRESS_PROXY = "172.30.32.2"
 
+# Localhost is the container itself (its health check), or a developer's computer.
+ALLOWED_CLIENTS = {INGRESS_PROXY, "127.0.0.1"}
+
 MAX_NOTE_LENGTH = 1000
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
 
-class OnlyAllowClient:
-    """Reject everyone except the ingress proxy: the app has no login of its own."""
+class RestrictClients:
+    """Reject everyone not in ALLOWED_CLIENTS: the app has no login of its own."""
 
-    def __init__(self, app: ASGIApp, allowed_client: str) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self.allowed_client = allowed_client
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             client = scope.get("client")
-            if client is None or client[0] != self.allowed_client:
+            if client is None or client[0] not in ALLOWED_CLIENTS:
                 response = PlainTextResponse("Open Kitchen from Home Assistant.", 403)
                 await response(scope, receive, send)
                 return
         await self.app(scope, receive, send)
 
 
-def create_app(database: Database, version: str, allowed_client: str = INGRESS_PROXY) -> Starlette:
+def create_app(database: Database, version: str) -> Starlette:
     def index(request: Request) -> Response:
         return templates.TemplateResponse(
             request,
@@ -69,5 +71,5 @@ def create_app(database: Database, version: str, allowed_client: str = INGRESS_P
             Route("/note", save_note, methods=["POST"]),
             Route("/health", health),
         ],
-        middleware=[Middleware(OnlyAllowClient, allowed_client=allowed_client)],
+        middleware=[Middleware(RestrictClients)],
     )
