@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "items" %}
+{% set heading = "Edit item" if item_id else "Add item" %}
+{% block title %}{{ heading }}{% endblock %}
+{% macro conversion_row(conversion=none) %}
+<div class="row conversion">
+  <span>1</span>
+  <input name="conversion_unit" value="{{ conversion.unit if conversion }}" list="units" aria-label="Unit" placeholder="carton" autocapitalize="none">
+  <span>=</span>
+  <input name="conversion_amount" value="{{ conversion.amount | number if conversion }}" inputmode="decimal" aria-label="Amount" placeholder="1000">
+  <input name="conversion_other" value="{{ conversion.other_unit if conversion }}" list="units" aria-label="Other unit" placeholder="ml" autocapitalize="none">
+  <button type="button" data-remove aria-label="Remove conversion">×</button>
+</div>
+{% endmacro %}
+{% block main %}
+<h1>{{ heading }}</h1>
+{{ ui.error_box(error) }}
+<form method="post" data-tracking="{{ item.tracking if item else 'measured' }}">
+  <section class="fields">
+    <label class="wide">Name<input name="name" value="{{ item.name if item }}" maxlength="100" required></label>
+    <label class="wide">Other names<input name="aliases" value="{{ item.aliases | join(', ') if item }}" placeholder="Separate with commas"></label>
+    <label class="wide">Tags<input name="tags" value="{{ item.tags | join(', ') if item }}" placeholder="vegetable, meat, dairy" autocapitalize="none"></label>
+    <label>Stockroom<select name="stockroom">{{ ui.options(rooms, item.stockroom if item else "Pantry") }}</select></label>
+    <label>Tracking
+      <select name="tracking" data-tracking-select>
+        {% for value, label in [
+          ("measured", "Measured: exact amount"),
+          ("staple", "Staple: unopened packages"),
+          ("estimate", "Estimate: plenty, low, empty"),
+        ] %}
+        <option value="{{ value }}"{% if item and item.tracking == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="not-estimate">Counted in<input name="unit" value="{{ item.unit if item else 'pcs' }}" list="units" autocapitalize="none"></label>
+    <label class="only-staple">Restock below<input name="min_amount" value="{{ item.min_amount | number if item else 1 }}" inputmode="decimal"></label>
+    <label class="only-staple">Buy<input name="rebuy_amount" value="{{ item.rebuy_amount | number if item else 1 }}" inputmode="decimal"></label>
+    <label class="checkbox wide"><input type="checkbox" name="track_expiry"{% if item and item.track_expiry %} checked{% endif %}> Track expiry dates</label>
+  </section>
+  <section>
+    <h2>Conversions</h2>
+    <p>Only needed when recipes use another kind of unit, such as 1 carton = 1000 ml.</p>
+    <div data-rows>
+      {% for conversion in item.conversions if item %}{{ conversion_row(conversion) }}{% endfor %}
+    </div>
+    <template>{{ conversion_row() }}</template>
+    <button type="button" data-add>Add conversion</button>
+  </section>
+  <datalist id="units">{% for unit in units %}<option value="{{ unit }}">{% endfor %}</datalist>
+  <div class="actions">
+    <button class="primary">Save item</button>
+    <a class="button" href="{{ base }}/items{% if item_id %}/{{ item_id }}{% endif %}">Cancel</a>
+  </div>
+</form>
+{% if item_id %}
+<form method="post" action="{{ base }}/items/{{ item_id }}/delete" class="actions">
+  <button class="danger" data-confirm="Delete item and its stock?">Delete item</button>
+</form>
+{% endif %}
+{% endblock %}

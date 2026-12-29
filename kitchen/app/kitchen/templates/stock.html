@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "stock" %}
+{% block title %}Stock{% endblock %}
+{% macro action(row, value, label, hint, pressed=none) %}
+<button name="action" value="{{ value }}" aria-label="{{ hint }}" title="{{ hint }}"
+  {%- if pressed is not none %} aria-pressed="{{ 'true' if pressed else 'false' }}"{% endif %}>{{ label }}</button>
+{% endmacro %}
+{% block main %}
+<header>
+  <h1>Stock</h1>
+  <a class="button" href="{{ base }}/stock/count">Count stock</a>
+</header>
+{% if attention %}
+<section class="attention">
+  <h2>Use soon</h2>
+  <ul>
+    {% for row in attention %}
+    <li><a href="{{ base }}/items/{{ row.item.id }}">{{ row.item.name }}</a>{{ ui.chips(row) }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if rooms | map(attribute=1) | select | list %}
+{{ ui.search("Search stock") }}
+{% else %}
+<p class="empty">Nothing in stock yet. Add <a href="{{ base }}/items">items</a> first, then count what you have.</p>
+{% endif %}
+{% for room, rows in rooms if rows %}
+<section data-group>
+  <h2>{{ room }}</h2>
+  <ul>
+    {% for row in rows %}
+    {% set item = row.item %}
+    <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+      <div class="grow">
+        <a href="{{ base }}/items/{{ item.id }}">{{ item.name }}</a>
+        {{ ui.chips(row) }}
+      </div>
+      {% if item.tracking != "estimate" %}
+      <span class="amount{% if row.low %} low{% endif %}">{{ row.amount | amount }} {{ item.unit }}</span>
+      {% endif %}
+      <form method="post" action="{{ base }}/stock/quick" class="quick" data-inline>
+        <input type="hidden" name="item" value="{{ item.id }}">
+        <input type="hidden" name="stockroom" value="{{ room }}">
+        {% if item.tracking == "estimate" %}
+        {% for level in ["plenty", "low", "empty"] %}
+        {{ action(row, level, level, item.name ~ ": " ~ level, row.level == level) }}
+        {% endfor %}
+        {% elif item.tracking == "staple" %}
+        {% if row.amount %}{{ action(row, "use", "Opened", "Opened one " ~ item.unit ~ " of " ~ item.name) }}{% endif %}
+        {{ action(row, "add", "+1", "Add one " ~ item.unit ~ " of " ~ item.name) }}
+        {% elif item.unit not in ["g", "ml", "kg", "l"] %}
+        {{ action(row, "use", "−1", "Use one " ~ item.unit ~ " of " ~ item.name) }}
+        {{ action(row, "add", "+1", "Add one " ~ item.unit ~ " of " ~ item.name) }}
+        {% endif %}
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

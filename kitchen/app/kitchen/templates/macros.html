@@ -1,0 +1,22 @@
+{% macro error_box(error) %}
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% endmacro %}
+
+{% macro options(values, selected) %}
+{% for value in values %}
+<option{% if value == selected %} selected{% endif %}>{{ value }}</option>
+{% endfor %}
+{% endmacro %}
+
+{% macro search(label) %}
+<input class="search" type="search" placeholder="{{ label }}" aria-label="{{ label }}" data-search>
+{% endmacro %}
+
+{% macro chips(row) %}
+{% if row.expires_on %}
+<span class="chip{% if row.expires_soon %} warn{% endif %}">
+  {{- "Expired" if row.expired else "Expires" }} {{ row.expires_on | day -}}
+</span>
+{% endif %}
+{% if row.opened_on %}<span class="chip">Opened {{ row.opened_on | day }}</span>{% endif %}
+{% endmacro %}

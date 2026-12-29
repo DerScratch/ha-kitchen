@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "recipes" %}
+{% set scaled = recipe.servings != original.servings %}
+{% block title %}{{ recipe.title }}{% endblock %}
+{% block main %}
+<header>
+  <h1>{{ recipe.title }}</h1>
+  <a class="button" href="{{ base }}/recipes/{{ recipe.id }}/edit">Edit recipe</a>
+</header>
+{% if recipe.description %}<p class="description">{{ recipe.description }}</p>{% endif %}
+<p>
+  {% if recipe.category %}<span class="chip">{{ recipe.category }}</span>{% endif %}
+  {% for tag in recipe.tags %}<span class="chip">{{ tag }}</span>{% endfor %}
+</p>
+
+<section>
+  <h2>Ingredients</h2>
+  <form class="servings">
+    <label>Servings <input class="number" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal"></label>
+    <button>Scale</button>
+    {% if scaled %}<a href="{{ base }}/recipes/{{ recipe.id }}">Back to {{ original.servings | amount }}</a>{% endif %}
+  </form>
+  <ul>
+    {% for line in recipe.ingredients %}
+    {% set need = needs[line.item_id] %}
+    <li>
+      <span class="quantity">{% if line.amount is not none %}{{ line.amount | amount }} {{ line.unit }}{% endif %}</span>
+      <div class="grow">
+        <a href="{{ base }}/items/{{ line.item_id }}">{{ line.item }}</a>
+        {% if line.note %}<span class="muted">{{ line.note }}</span>{% endif %}
+        {% if line.optional %}<span class="muted">(optional)</span>{% endif %}
+      </div>
+      <span class="status {{ need.status }}" title="{{ need.reason }}">
+        {{- {"enough": "In stock", "missing": "Missing", "check": "Check"}[need.status] -}}
+        {% if need.status != "enough" %}<small>{{ need.in_stock }}</small>{% endif %}
+      </span>
+    </li>
+    {% else %}
+    <li class="muted">No ingredients.</li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% if recipe.steps %}
+<section>
+  <h2>Steps</h2>
+  <ol>
+    {% for step in recipe.steps %}
+    <li>{{ step.text }}{% if step.timer_minutes %} <span class="chip">{{ step.timer_minutes | amount }} min</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+<div class="actions">
+  <a class="button primary" href="{{ base }}/recipes/{{ recipe.id }}/cook{% if scaled %}?servings={{ recipe.servings | number }}{% endif %}">I cooked this</a>
+</div>
+{% if recipe.source %}
+<p>Source:
+  {% if recipe.source.startswith(("https://", "http://")) %}
+  <a href="{{ recipe.source }}" target="_blank" rel="noopener noreferrer">{{ recipe.source }}</a>
+  {% else %}{{ recipe.source }}{% endif %}
+</p>
+{% endif %}
+{% endblock %}

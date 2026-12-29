@@ -1,40 +1,121 @@
+import re
+
 import pytest
 from starlette.testclient import TestClient
 
-from kitchen.database import Database
-from kitchen.web import INGRESS_PROXY, MAX_NOTE_LENGTH, create_app
+from kitchen.access import INGRESS_PROXY
+from kitchen.catalog import Item, save_item
+from kitchen.web import create_app
+
+INGRESS = {"X-Ingress-Path": "/api/hassio_ingress/abc"}
 
 
 @pytest.fixture
-def app(tmp_path):
-    database = Database(tmp_path / "kitchen.db")
-    database.migrate()
+def app(database):
     database.record_version("0.1.0")
     return create_app(database, "0.1.0")
 
 
 @pytest.fixture
 def client(app):
-    return TestClient(app, client=(INGRESS_PROXY, 1234))
+    with TestClient(app, client=(INGRESS_PROXY, 1234), follow_redirects=False) as client:
+        yield client
 
 
-def test_saved_note_is_shown_escaped(client):
-    response = client.post("/note", data={"note": "<b>Milk</b> & Käse"}, follow_redirects=False)
-    assert response.status_code == 303
-    assert response.headers["location"] == "./"
-    assert "&lt;b&gt;Milk&lt;/b&gt; &amp; Käse" in client.get("/").text
+@pytest.fixture
+def onion(database):
+    with database.connect() as db:
+        return save_item(db, Item("Onion", "Pantry"))
 
 
-def test_too_long_note_is_rejected(client):
-    assert client.post("/note", data={"note": "x" * (MAX_NOTE_LENGTH + 1)}).status_code == 400
+def recipe_form(**fields):
+    form = {
+        "title": "Soup",
+        "servings": "2,5",
+        "ingredient_item": ["Onion", ""],
+        "ingredient_amount": ["1,5", ""],
+        "ingredient_unit": ["", ""],
+        "ingredient_note": ["", ""],
+        "ingredient_optional": ["", ""],
+        "step_text": ["Cook."],
+        "step_timer": ["10"],
+    }
+    return form | fields
 
 
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok", "version": "0.1.0"}
 
 
+def test_every_page_opens_empty_and_filled(client, onion):
+    client.post("/recipes/new", data=recipe_form())
+    paths = "/ /stock/count /items /items/new /items/1 /items/1/edit /recipes /recipes/new"
+    paths += " /recipes/1 /recipes/1?servings=5 /recipes/1/edit /recipes/1/cook /settings"
+    for path in paths.split():
+        page = client.get(path, headers=INGRESS)
+        assert page.status_code == 200, path
+        # Links must stay below the ingress path, or Home Assistant can't open them.
+        links = re.findall(r'(?:href|src|action)="(/[^"]*)"', page.text)
+        assert links and all(link.startswith(INGRESS["X-Ingress-Path"]) for link in links)
+
+
+def test_text_is_escaped(client):
+    created = client.post(
+        "/items/new", data={"name": "<b>Käse</b>", "stockroom": "Fridge", "tracking": "measured"}
+    )
+    assert created.status_code == 303
+    assert "&lt;b&gt;Käse&lt;/b&gt;" in client.get(created.headers["location"]).text
+
+
+def test_rejected_form_keeps_what_was_typed(client):
+    response = client.post("/recipes/new", data=recipe_form(title="My soup"))
+    assert response.status_code == 400
+    assert "Not in the item catalog: Onion" in response.text
+    assert 'value="My soup"' in response.text
+
+    created = client.post("/recipes/new", data=recipe_form(create_items="1"))
+    assert created.status_code == 303
+    assert "2.5" in client.get(created.headers["location"]).text
+
+
+def test_cooking_takes_out_only_what_is_confirmed(client, onion):
+    client.post("/recipes/new", data=recipe_form())
+    client.post(f"/items/{onion}/stock", data={"amount": "4", "stockroom": "Pantry"})
+    assert 'value="1.5"' in client.get("/recipes/1/cook").text
+    client.post("/recipes/1/cook", data={"item": onion, f"use-{onion}": "1"})
+    assert "3 pcs" in client.get("/").text
+
+
+def test_count_changes_only_corrected_rows(client, onion):
+    client.post(f"/items/{onion}/stock", data={"amount": "4", "stockroom": "Pantry"})
+    row = {"item": onion, "stockroom": "Pantry", "was": "4"}
+    client.post("/stock/quick", data={**row, "action": "use"})
+    client.post("/stock/count", data={**row, "now": "4"})
+    assert "3 pcs" in client.get("/").text
+    client.post("/stock/count", data={**row, "now": "7"})
+    assert "7 pcs" in client.get("/").text
+
+
+def test_missing_things_are_not_found(client):
+    for path in ("/items/9", "/recipes/9", "/recipes/9/edit"):
+        assert client.get(path).status_code == 404
+
+
 def test_other_clients_are_rejected(app):
     other = TestClient(app, client=("172.30.33.5", 1234))
     headers = {"X-Forwarded-For": INGRESS_PROXY}
     assert other.get("/", headers=headers).status_code == 403
-    assert other.post("/note", data={"note": "x"}, headers=headers).status_code == 403
+    assert other.post("/settings/stockrooms", data={"name": "x"}).status_code == 403
+
+
+def test_mcp_server_needs_the_key_from_every_client(app, database):
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    headers = {"Accept": "application/json, text/event-stream"}
+    with TestClient(app, client=("172.30.32.1", 1234)) as core:
+        assert core.post("/mcp", json=message, headers=headers).status_code == 401
+        headers["Authorization"] = "Bearer wrong"
+        assert core.post("/mcp", json=message, headers=headers).status_code == 401
+        headers["Authorization"] = f"Bearer {database.access_key()}"
+        response = core.post("/mcp", json=message, headers=headers)
+        assert response.status_code == 200
+        assert len(response.json()["result"]["tools"]) == 13

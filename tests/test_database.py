@@ -3,41 +3,34 @@ import sqlite3
 import pytest
 
 from kitchen import database as database_module
+from kitchen.catalog import stockrooms
 from kitchen.database import Database, DatabaseTooNewError
-
-
-@pytest.fixture
-def database(tmp_path):
-    database = Database(tmp_path / "kitchen.db")
-    database.migrate()
-    return database
 
 
 def test_data_survives_an_update(database):
     database.record_version("0.1.0")
-    database.save_note("Buy onions")
+    key = database.access_key()
 
     updated = Database(database.path)
     updated.migrate()
     updated.record_version("0.2.0")
 
-    assert updated.note()["text"] == "Buy onions"
+    assert updated.access_key() == key
     assert [row["version"] for row in updated.version_history()] == ["0.2.0", "0.1.0"]
 
 
-def test_note_from_the_first_release_is_kept(tmp_path, monkeypatch):
+@pytest.mark.parametrize("released", [1, 2])
+def test_upgrades_released_databases(tmp_path, monkeypatch, released):
     database = Database(tmp_path / "kitchen.db")
     with monkeypatch.context() as patch:
-        patch.setattr(database_module, "MIGRATIONS", database_module.MIGRATIONS[:1])
+        patch.setattr(database_module, "MIGRATIONS", database_module.MIGRATIONS[:released])
         database.migrate()
-    with database.connect() as connection:
-        connection.execute("INSERT INTO note VALUES (1, 'Buy onions')")
+        database.record_version("0.1.0")
 
     database.migrate()
-    assert tuple(database.note()) == ("Buy onions", None)
-
-    database.save_note("Buy leeks")
-    assert database.note()["saved_at"]
+    assert len(database.version_history()) == 1
+    with database.connect() as db:
+        assert [room["name"] for room in stockrooms(db)] == ["Fridge", "Freezer", "Pantry"]
 
 
 def test_restart_does_not_repeat_the_version(database):
@@ -47,14 +40,14 @@ def test_restart_does_not_repeat_the_version(database):
 
 
 def test_failed_migration_changes_nothing(database, monkeypatch):
-    database.save_note("Keep me")
-    broken = [*database_module.MIGRATIONS, ("DROP TABLE note", "NOT SQL")]
+    key = database.access_key()
+    broken = [*database_module.MIGRATIONS, ("DROP TABLE setting", "NOT SQL")]
     monkeypatch.setattr(database_module, "MIGRATIONS", broken)
 
     with pytest.raises(sqlite3.OperationalError):
         database.migrate()
 
-    assert database.note()["text"] == "Keep me"
+    assert database.access_key() == key
     with database.connect() as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == len(broken) - 1
 

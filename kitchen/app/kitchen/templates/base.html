@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %} · Kitchen</title>
+    <link rel="stylesheet" href="{{ base }}/static/kitchen.css?{{ version }}">
+    <script src="{{ base }}/static/kitchen.js?{{ version }}" defer></script>
+  </head>
+  <body>
+    {% set section = section | default("") %}
+    <nav>
+      {% for name, path, label in [
+        ("stock", "/", "Stock"),
+        ("recipes", "/recipes", "Recipes"),
+        ("items", "/items", "Items"),
+        ("settings", "/settings", "Settings"),
+      ] %}
+      <a href="{{ base }}{{ path }}"{% if name == section %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+    <main>
+      {% block main %}{% endblock %}
+    </main>
+  </body>
+</html>

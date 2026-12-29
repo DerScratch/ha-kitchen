@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% set section = "settings" %}
+{% block title %}Settings{% endblock %}
+{% block main %}
+<h1>Settings</h1>
+<section>
+  <h2>Stockrooms</h2>
+  {% for room in rooms %}
+  <form method="post" action="{{ base }}/settings/stockrooms/{{ room.id }}" class="row stockroom">
+    <input name="name" value="{{ room.name }}" maxlength="100" aria-label="Stockroom name" required>
+    <button>Rename</button>
+    {% if not room["items"] and not room.entries %}<button name="delete" value="1" class="danger">Remove</button>{% endif %}
+  </form>
+  {% endfor %}
+  <form method="post" action="{{ base }}/settings/stockrooms" class="row stockroom">
+    <input name="name" maxlength="100" aria-label="New stockroom" placeholder="New stockroom" required>
+    <button>Add</button>
+  </form>
+</section>
+<section>
+  <h2>Versions that have run here</h2>
+  <ul>
+    {% for entry in history %}
+    <li>
+      <span class="grow">{{ entry.version }}</span>
+      <span class="muted">{{ entry.first_started_at[:10] | day }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

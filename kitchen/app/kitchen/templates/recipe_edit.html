@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "recipes" %}
+{% set heading = "Edit recipe" if recipe_id else "Add recipe" %}
+{% block title %}{{ heading }}{% endblock %}
+{% macro ingredient_row(line=none) %}
+<div class="row ingredient">
+  <input name="ingredient_amount" value="{{ line.amount | number if line }}" inputmode="decimal" aria-label="Amount" placeholder="Amount" autocomplete="off">
+  <input name="ingredient_unit" value="{{ line.unit or '' if line }}" list="units" aria-label="Unit" placeholder="Unit" autocapitalize="none">
+  <input name="ingredient_item" value="{{ line.item if line }}" list="items" aria-label="Item" placeholder="Item">
+  <input name="ingredient_note" value="{{ line.note if line }}" aria-label="Note" placeholder="Note, such as chopped">
+  <select name="ingredient_optional" aria-label="Needed">
+    <option value="">needed</option>
+    <option value="1"{% if line and line.optional %} selected{% endif %}>optional</option>
+  </select>
+  <button type="button" data-remove aria-label="Remove ingredient">×</button>
+</div>
+{% endmacro %}
+{% macro step_row(step=none) %}
+<div class="row step">
+  <textarea name="step_text" rows="2" aria-label="Step">{{ step.text if step }}</textarea>
+  <input name="step_timer" value="{{ step.timer_minutes | number if step }}" inputmode="decimal" aria-label="Timer in minutes" placeholder="Timer, min">
+  <button type="button" data-remove aria-label="Remove step">×</button>
+</div>
+{% endmacro %}
+{% block main %}
+<h1>{{ heading }}</h1>
+{{ ui.error_box(error) }}
+<form method="post">
+  {% if unknown %}
+  <div class="actions">
+    <button name="create_items" value="1">Add {{ "it" if unknown | length == 1 else "them" }} to the catalog and save</button>
+  </div>
+  {% endif %}
+  <section class="fields">
+    <label class="wide">Title<input name="title" value="{{ recipe.title if recipe }}" maxlength="100" required></label>
+    <label class="wide">Description<textarea name="description" rows="2">{{ recipe.description if recipe }}</textarea></label>
+    <label>Servings<input name="servings" value="{{ recipe.servings | number if recipe }}" inputmode="decimal" required></label>
+    <label>Category<input name="category" value="{{ recipe.category if recipe }}" list="categories" placeholder="Main, Dessert, Cocktail"></label>
+    <label>Tags<input name="tags" value="{{ recipe.tags | join(', ') if recipe }}" placeholder="Separate with commas" autocapitalize="none"></label>
+    <label>Source<input name="source" value="{{ recipe.source if recipe }}" placeholder="Link or book"></label>
+  </section>
+  <section>
+    <h2>Ingredients</h2>
+    <div data-rows>
+      {% for line in recipe.ingredients if recipe %}{{ ingredient_row(line) }}{% endfor %}
+      {% if not recipe %}{{ ingredient_row() }}{% endif %}
+    </div>
+    <template>{{ ingredient_row() }}</template>
+    <button type="button" data-add>Add ingredient</button>
+  </section>
+  <section>
+    <h2>Steps</h2>
+    <div data-rows>
+      {% for step in recipe.steps if recipe %}{{ step_row(step) }}{% endfor %}
+      {% if not recipe %}{{ step_row() }}{% endif %}
+    </div>
+    <template>{{ step_row() }}</template>
+    <button type="button" data-add>Add step</button>
+  </section>
+  <datalist id="items">{% for item in items %}<option value="{{ item.name }}">{% endfor %}</datalist>
+  <datalist id="units">{% for unit in units %}<option value="{{ unit }}">{% endfor %}</datalist>
+  <datalist id="categories">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist>
+  <div class="actions sticky">
+    <button class="primary">Save recipe</button>
+    <a class="button" href="{{ base }}/recipes{% if recipe_id %}/{{ recipe_id }}{% endif %}">Cancel</a>
+  </div>
+</form>
+{% if recipe_id %}
+<form method="post" action="{{ base }}/recipes/{{ recipe_id }}/delete" class="actions">
+  <button class="danger" data-confirm="Really delete?">Delete recipe</button>
+</form>
+{% endif %}
+{% endblock %}
