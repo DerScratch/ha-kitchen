@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Follows the colors and dark mode of Home Assistant when the Material You theme is selected, including colors from Material You Utilities.
+
 ## 0.2.0
 
 - Item catalog with tags, stockrooms and unit conversions.
