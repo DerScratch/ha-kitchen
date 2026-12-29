@@ -20,7 +20,8 @@ Or add `https://github.com/DerScratch/ha-kitchen` under **Settings > Apps > App 
 
 The release workflow builds the image for 64-bit ARM and x86, publishes it, and then
 raises the version in `kitchen/config.yaml`. Home Assistant offers the update once it
-has seen that change. Never change that version by hand. Pre-releases are ignored.
+has seen that change. Never change that version by hand. Pre-releases are ignored. If the
+release does not contain the latest `main`, the workflow stops before it builds anything.
 
 **First release only:** GitHub may keep the new image private. The last job then fails
 with a link to the setting. Make the image public there and re-run the failed job.

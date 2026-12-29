@@ -67,7 +67,7 @@ class Database:
             ).fetchall()
 
     def note(self) -> sqlite3.Row | None:
-        """Return the note. Its saved_at is empty if it was last saved before 0.1.1."""
+        """Return the note. Its saved_at is empty if it was last saved before 0.1.2."""
         with self.connect() as connection:
             return connection.execute("SELECT text, saved_at FROM note").fetchone()
 
