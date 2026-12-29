@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Shows when the test note was last saved.
+
 ## 0.1.0
 
 First version. It proves that installing, updating and backing up work.
