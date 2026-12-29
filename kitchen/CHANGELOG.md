@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Item catalog with tags, stockrooms and unit conversions.
+- Stock with expiry dates and a weekly count.
+- Recipes that scale and compare with your stock.
+- AI tools, so that Claude can import recipes.
+- Removes the test note.
+
 ## 0.1.2
 
 - Shows when the test note was last saved.
