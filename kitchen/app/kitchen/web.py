@@ -242,10 +242,10 @@ def create_app(database: Database, version: str) -> Starlette:
     # Stock
 
     def stock_path(view: str) -> str:
-        return "/?view=category" if view == "category" else "/"
+        return "/?view=place" if view == "place" else "/"
 
     def stock_page(request: Request) -> Response:
-        by_category = request.query_params.get("view") == "category"
+        by_category = request.query_params.get("view") != "place"
         with database.connect() as db:
             rows = [row for row in stock.overview(db) if row["in_stock"]]
             rooms = [room["name"] for room in catalog.stockrooms(db)]
@@ -793,8 +793,8 @@ def create_app(database: Database, version: str) -> Starlette:
             request,
             "shopping.html",
             purchases=purchases,
-            lists=lists,
             chosen=chosen,
+            list_name=lists.get(chosen),
             error=error,
         )
 
@@ -811,19 +811,35 @@ def create_app(database: Database, version: str) -> Starlette:
         wanted = [line for line in purchases if line.item.id in item_ids and not line.listed]
         shopping.put_on_list(entity_id, wanted)
 
+    # Settings
+
+    def settings_page(request: Request) -> Response:
+        lists: dict[str, str] = {}
+        error = None
+        try:
+            if supervisor.available():
+                lists = shopping.todo_lists()
+        except KitchenError as caught:
+            # The other settings work without Home Assistant too.
+            error = caught
+        with database.connect() as db:
+            rooms = catalog.stockrooms(db)
+        return page(
+            request,
+            "settings.html",
+            rooms=rooms,
+            lists=lists,
+            chosen=shopping.chosen_list(database, lists),
+            error=error,
+            history=database.version_history(),
+        )
+
     async def choose_shopping_list(request: Request) -> Response:
         form = await request.form()
         entity_id = text(form, "list")
         if entity_id:
             database.set_shopping_list(entity_id)
-        return go(request, "/shopping")
-
-    # Settings
-
-    def settings_page(request: Request) -> Response:
-        with database.connect() as db:
-            rooms = catalog.stockrooms(db)
-        return page(request, "settings.html", rooms=rooms, history=database.version_history())
+        return go(request, "/settings")
 
     async def save_stockroom(request: Request) -> Response:
         form = await request.form()
@@ -883,8 +899,8 @@ def create_app(database: Database, version: str) -> Starlette:
             Route("/plan/{meal_id:int}", change_meal, methods=post),
             Route("/shopping", shopping_page),
             Route("/shopping", update_shopping_list, methods=post),
-            Route("/shopping/list", choose_shopping_list, methods=post),
             Route("/settings", settings_page),
+            Route("/settings/shopping-list", choose_shopping_list, methods=post),
             Route("/settings/stockrooms", save_stockroom, methods=post),
             Route("/settings/stockrooms/{room_id:int}", save_stockroom, methods=post),
             Route("/health", health),
