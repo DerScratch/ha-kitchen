@@ -558,6 +558,12 @@ def needs(db: Connection, recipe: Recipe, reserved: Reserved | None = None) -> l
     return _needs(db, {item.id: item for item in items(db)}, recipe.ingredients, reserved or {})
 
 
+def is_missing_items(db: Connection, recipe_id: int, reserved: Reserved) -> bool:
+    """Whether something it can't do without is missing, with the best picks of its choices."""
+    recipe = pick(db, get_recipe(db, recipe_id), reserved=reserved)
+    return any(need.status == MISSING and not need.optional for need in needs(db, recipe, reserved))
+
+
 def _needs(
     db: Connection, all_items: dict[int, Item], lines: list[Ingredient], reserved: Reserved
 ) -> list[Need]:

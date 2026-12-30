@@ -8,11 +8,11 @@
   <a class="button primary" href="{{ base }}/items/new">Add item</a>
 </header>
 {% if items %}
-{{ ui.search("Search by name or tag") }}
+{{ ui.search("Search items", "items", filters) }}
 <section data-group>
   <ul>
     {% for item in items %}
-    <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+    <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}" data-filters='{{ item_filters(item) | tojson }}'>
       <div class="grow">
         <a href="{{ base }}/items/{{ item.id }}">{{ item.name }}</a>
         {% for tag in item.tags %}<span class="chip">{{ tag }}</span>{% endfor %}

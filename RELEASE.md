@@ -1,7 +1,5 @@
-# 0.7.0
+# 0.8.0
 
-- Plan meals with the servings you want, and tick them off with **I cooked this**.
-- Planned meals share your stock, so the plan shows whether there is enough for all of them.
-- Put what is missing on your shopping list in Home Assistant, without duplicates. Choose the list once under **Plan > Shopping list**.
-- Claude can plan meals and fill the shopping list.
-- The database changes with this update. To go back to an older version, also restore a backup from before it.
+- A **Filter** button next to every search field, for example for cocktails with nothing missing. What you choose stays on while you go from page to page.
+- Recipes start with mains, sides and salads, and end with cocktails.
+- **Add Meals** on the Plan page opens a list of all recipes, where you set the servings with + and − and add several meals in a row.

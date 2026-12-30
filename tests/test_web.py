@@ -266,3 +266,21 @@ def test_choices_from_editing_to_cooking(client, database, onion):
     assert "Not in the item catalog: Saffron" in page
     assert 'value="Rice" data-submit checked' in page
     assert "Pick at least one." in client.get("/recipes/1?pick-1=").text
+
+
+def test_lists_can_be_filtered(client, database, onion):
+    with database.connect() as db:
+        save_item(db, Item("Milk", "Fridge"))
+    client.post("/recipes/new", data=recipe_form())
+    page = client.get("/recipes").text
+    assert 'data-filter="No category"' in page
+    assert 'data-filter="Nothing missing"' not in page
+    client.post(
+        f"/items/{onion}/stock", data={"amount": "50", "unit": "pcs", "stockroom": "Pantry"}
+    )
+    assert 'data-filter="Nothing missing"' in client.get("/plan/add").text
+    page = client.get("/").text
+    assert 'data-filter="Pantry"' in page
+    assert 'data-filter="Fridge"' not in page
+    assert 'data-filter="Fridge"' in client.get("/items").text
+    assert 'data-filter="Fridge"' in client.get("/stock/count").text
