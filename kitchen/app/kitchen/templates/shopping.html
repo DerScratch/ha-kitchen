@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "plan" %}
+{% set open = purchases | rejectattr("listed") | list %}
+{% set listed = purchases | selectattr("listed") | list %}
+{% block title %}Shopping list{% endblock %}
+{% macro purchase(line, id) %}
+<{{ "label" if id else "div" }} class="grow"{% if id %} for="{{ id }}"{% endif %}>{{ line.item.name }}
+  <span class="muted">for {{ line.meals | join(", ") }}</span>
+  {% if line.reason %}<span class="chip warn">{{ line.reason }}</span>{% endif %}
+  {% if line.entry and not line.listed %}<span class="chip">On the list: {{ line.entry.quantity }}</span>{% endif %}
+</{{ "label" if id else "div" }}>
+{% endmacro %}
+{% block main %}
+<header>
+  <h1>Shopping list</h1>
+  <a class="button" href="{{ base }}/plan">Meal plan</a>
+</header>
+{{ ui.error_box(error) }}
+{% if not purchases %}
+<p class="empty">Nothing is missing for your planned meals.</p>
+{% endif %}
+{% if open %}
+<form method="post">
+  <section>
+    <h2>Missing for your plan</h2>
+    <ul>
+      {% for line in open %}
+      {% set id = "buy-" ~ line.item.id %}
+      <li>
+        {% if chosen %}<input id="{{ id }}" type="checkbox" name="item" value="{{ line.item.id }}"{% if line.needed %} checked{% endif %}>{% endif %}
+        {{ purchase(line, id if chosen else "") }}
+        <span class="amount">{{ line.quantity }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% if chosen %}
+  <div class="actions"><button class="primary">Put on {{ lists[chosen] }}</button></div>
+  {% endif %}
+</form>
+{% endif %}
+{% if listed %}
+<section>
+  <h2>On the list already</h2>
+  <ul>
+    {% for line in listed %}
+    <li>{{ purchase(line, "") }}<span class="amount">{{ line.entry.quantity }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if lists %}
+<section>
+  <h2>List in Home Assistant</h2>
+  <form method="post" action="{{ base }}/shopping/list">
+    <select name="list" aria-label="List in Home Assistant" data-submit>
+      {% if not chosen %}<option value="">Choose your shopping list</option>{% endif %}
+      {% for entity_id, name in lists.items() %}<option value="{{ entity_id }}"{% if entity_id == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </form>
+</section>
+{% elif not error %}
+<p class="muted">Kitchen found no to-do list for shopping in Home Assistant. Add the Local to-do integration there.</p>
+{% endif %}
+{% endblock %}

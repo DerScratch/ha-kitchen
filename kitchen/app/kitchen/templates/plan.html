@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "plan" %}
+{% block title %}Meal plan{% endblock %}
+{% block main %}
+<header>
+  <h1>Meal plan</h1>
+  <a class="button{% if to_buy %} primary{% endif %}" href="{{ base }}/shopping">Shopping list</a>
+</header>
+{% if meals %}
+<section>
+  <h2>To cook</h2>
+  <ul>
+    {% for row in meals %}
+    {% set meal = row.meal %}
+    {% set recipe = meal.recipe %}
+    <li class="meal">
+      <div class="grow">
+        <a href="{{ base }}/recipes/{{ recipe.id }}?{{ row.query }}">{{ recipe.title }}</a>
+        {% if row.picked %}<span class="muted">with {{ row.picked | join(", ") }}</span>{% endif %}
+        {% if meal.missing %}<div><span class="status missing">Missing: {{ meal.missing | join(", ") }}</span></div>{% endif %}
+        {% if meal.check %}<div><span class="status check">Check: {{ meal.check | join(", ") }}</span></div>{% endif %}
+        {% if not meal.missing and not meal.check %}<div><span class="status">Everything in stock</span></div>{% endif %}
+      </div>
+      <form method="post" action="{{ base }}/plan/{{ meal.id }}" class="portions" data-inline>
+        <label>Servings <input class="number" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal" autocomplete="off" aria-label="Servings of {{ recipe.title }}" data-submit></label>
+      </form>
+      <div class="buttons">
+        <a class="button" href="{{ base }}/recipes/{{ recipe.id }}/cook?{{ row.query }}">I cooked this</a>
+        <form method="post" action="{{ base }}/plan/{{ meal.id }}" data-inline>
+          <button name="remove" value="1" class="danger" data-confirm="Really remove?">Remove</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% if meals | length > 1 %}<p class="muted">Meals share your stock. What a meal needs no longer counts for those below it.</p>{% endif %}
+{% else %}
+<p class="empty">No meals planned.</p>
+{% endif %}
+{% if recipes %}
+<section>
+  <h2>Add a meal</h2>
+  <form method="post" action="{{ base }}/plan" class="row add-meal" data-inline>
+    <select name="recipe" aria-label="Recipe" required>
+      <option value="">Choose a recipe</option>
+      {% for category, group in recipes | groupby("category") %}
+      <optgroup label="{{ category or 'No category' }}">
+        {% for recipe in group %}<option value="{{ recipe.id }}">{{ recipe.title }} ({{ recipe.servings | amount }})</option>{% endfor %}
+      </optgroup>
+      {% endfor %}
+    </select>
+    <input name="servings" inputmode="decimal" autocomplete="off" placeholder="Servings" aria-label="Servings, those of the recipe if empty">
+    <button class="primary">Add</button>
+  </form>
+  <p>Leave the servings empty to use those of the recipe.</p>
+</section>
+{% else %}
+<p class="muted">Add <a href="{{ base }}/recipes">recipes</a> first, then plan them here.</p>
+{% endif %}
+{% if cooked %}
+<section>
+  <h2>Cooked</h2>
+  <ul>
+    {% for meal in cooked %}
+    <li>
+      <div class="grow"><a href="{{ base }}/recipes/{{ meal.recipe_id }}">{{ meal.title }}</a></div>
+      <span class="muted">{{ meal.servings | amount }} servings, {{ meal.cooked_at | moment }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% import "macros.html" as ui %}
-{% set section = "recipes" %}
+{% set section = "plan" if meal else "recipes" %}
 {% block title %}Take out of stock{% endblock %}
 {% block main %}
 <h1>Take out of stock</h1>
-<p>{{ recipe.title }}, {{ recipe.servings | amount }} servings{% if picked %}, with {{ picked | join(", ") }}{% endif %}. Correct what differs. Nothing changes until you confirm.</p>
+<p>{{ recipe.title }}, {{ recipe.servings | amount }} servings{% if picked %}, with {{ picked | join(", ") }}{% endif %}. Correct what differs. Nothing changes until you confirm.{% if meal %} This also ticks the meal off your plan.{% endif %}</p>
 <form method="post">
   <section>
     <ul>

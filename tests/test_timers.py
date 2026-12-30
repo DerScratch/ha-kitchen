@@ -1,7 +1,3 @@
-import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from threading import Thread
-
 import pytest
 from starlette.testclient import TestClient
 
@@ -11,62 +7,6 @@ from kitchen.web import create_app, format_clock
 
 START = "/recipes/1/steps/1/timer"
 NAME = "Soup step 1"
-
-
-class HomeAssistant:
-    """Answers the few requests that timers need, as Home Assistant does."""
-
-    def __init__(self):
-        self.phones = {"fabian": "phone-1"}
-        self.timers = {}
-        self.error = None
-
-    def answer(self, path, data):
-        if path == "/core/api/template":
-            return self.phones.get(data["variables"]["user_id"], "")
-        assert path == "/core/api/intent/handle"
-        response = {"response_type": "action_done", "speech": {}}
-        if self.error:
-            speech = {"plain": {"speech": self.error}}
-            return json.dumps({"response_type": "error", "speech": speech})
-        slots = data["data"]
-        match data["name"]:
-            case "HassTimerStatus":
-                response["speech_slots"] = {"timers": list(self.timers.values())}
-            case "HassStartTimer":
-                self.timers[slots["name"]] = {
-                    "name": slots["name"],
-                    "device_id": data["device_id"],
-                    "total_seconds_left": slots["seconds"],
-                    "is_active": True,
-                }
-            case "HassCancelTimer":
-                del self.timers[slots["name"]]
-        return json.dumps(response)
-
-
-@pytest.fixture
-def home_assistant(monkeypatch):
-    home_assistant = HomeAssistant()
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            body = "" if self.path == "/discovery" else home_assistant.answer(self.path, data)
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(body.encode())
-
-        def log_message(self, *args):
-            pass
-
-    server = HTTPServer(("127.0.0.1", 0), Handler)
-    Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setenv("SUPERVISOR_URL", f"http://127.0.0.1:{server.server_port}")
-    monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor")
-    yield home_assistant
-    server.shutdown()
-    server.server_close()
 
 
 @pytest.fixture
