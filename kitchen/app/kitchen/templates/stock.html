@@ -9,7 +9,10 @@
 {% block main %}
 <header>
   <h1>Stock</h1>
-  <a class="button" href="{{ base }}/stock/count">Count stock</a>
+  <div class="buttons">
+    <a class="button" href="{{ base }}/stock/count">Count stock</a>
+    <a class="button" href="{{ base }}/put-away">Put away shopping</a>
+  </div>
 </header>
 {% if groups %}
 <div class="views" role="group" aria-label="Group stock by">

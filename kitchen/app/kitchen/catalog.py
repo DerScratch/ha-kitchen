@@ -127,6 +127,12 @@ def stockroom_id(db: Connection, name: str) -> int:
     return row["id"]
 
 
+def default_stockroom(db: Connection) -> str:
+    """Return where new items go if nothing else is known."""
+    rooms = [room["name"] for room in stockrooms(db)]
+    return "Pantry" if "Pantry" in rooms else rooms[0]
+
+
 def save_stockroom(db: Connection, name: str, room_id: int | None = None) -> None:
     name = clean_name(name)
     key = name_key(name)

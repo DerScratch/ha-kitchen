@@ -96,6 +96,7 @@ def test_schemas_survive_home_assistant(database):
         "check_recipe",
         "find_items",
         "get_meal_plan",
+        "get_purchases",
         "get_recipe",
         "get_stock",
         "kitchen_setup",
@@ -185,3 +186,49 @@ def test_plan_meals_and_shop(call, home_assistant):
     plan = call("get_meal_plan")
     assert (plan["meals"], plan["cooked_last"][0]["servings"]) == ([], 8)
     assert "no planned meal" in call("change_meal", meal_id=1, action="remove")
+
+
+def test_put_shopping_away(call, home_assistant):
+    bacon = {"name": "Bacon", "stockroom": "Fridge", "tracking": "measured", "unit": "g"}
+    call("create_items", items=[*ITEMS, bacon])
+    home_assistant.tick_off(
+        ("Onion", "4 pcs"), ("Guanciale", "150 g"), ("Rice", ""), ("Baking paper", "")
+    )
+    found = call("get_purchases")
+    assert found["shopping_list"] == "Einkaufsliste"
+    onion, guanciale, rice, _ = found["purchases"]
+    assert (onion["item"], onion["amount"], onion["stockroom"]) == ("Onion", 4, "Pantry")
+    assert onion["ticked_off_on"] == "2026-12-29"
+    assert (guanciale["item"], guanciale["quantity"]) == (None, "150 g")
+    assert (rice["tracking"], rice["amount"]) == ("estimate", None)
+
+    error = call("put_away_purchases", store=[{"entry_id": "uid-Guanciale"}])
+    assert "not in the item catalog" in error and "Nothing was changed" in error
+    error = call("put_away_purchases", store=[{"entry_id": "uid-Guanciale", "item": "Bacon"}])
+    assert "how much" in error
+    assert "entry_id or an item" in call("put_away_purchases", store=[{"amount": 1}])
+
+    done = call(
+        "put_away_purchases",
+        store=[
+            {"entry_id": "uid-Onion", "amount": 1, "unit": "kg", "pieces": 8},
+            {"entry_id": "uid-Guanciale", "item": "Bacon", "amount": 100},
+            {"entry_id": "uid-Guanciale", "item": "Bacon", "amount": 50, "stockroom": "Freezer"},
+            {"entry_id": "uid-Rice"},
+            {"item": "Onion", "amount": 2},
+        ],
+        remove=["uid-Baking paper"],
+    )
+    assert [line["in_stock"] for line in done["stored"]] == [
+        "10 pcs",
+        "150 g",
+        "150 g",
+        "plenty",
+        "10 pcs",
+    ]
+    assert done["stored"][2]["stockroom"] == "Freezer"
+    assert done["removed"] == ["Baking paper"] and "note" not in done
+    assert home_assistant.entries == [] and call("get_purchases")["purchases"] == []
+    assert "Call get_purchases again" in call(
+        "put_away_purchases", store=[{"entry_id": "uid-Rice"}]
+    )

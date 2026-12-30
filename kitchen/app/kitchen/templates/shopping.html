@@ -17,6 +17,12 @@
   <a class="button" href="{{ base }}/plan">Meal plan</a>
 </header>
 {{ ui.error_box(error) }}
+{% if ticked_off %}
+<section class="attention notice">
+  <p class="grow">{{ ticked_off }} ticked off, but not in your stock yet. Put {{ "it" if ticked_off == 1 else "them" }} away first, otherwise Kitchen may still show {{ "it" if ticked_off == 1 else "them" }} as missing.</p>
+  <a class="button" href="{{ base }}/put-away">Put away</a>
+</section>
+{% endif %}
 {% if not purchases %}
 <p class="empty">Nothing is missing for your planned meals.</p>
 {% endif %}

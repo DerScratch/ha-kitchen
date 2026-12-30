@@ -126,11 +126,29 @@ several lists, choose the one for shopping once in the **Settings** of Kitchen.
 - Items that are on the list already are not added again, also if you wrote them yourself with the
   name or another name of the item. If the quantity there is too small, Kitchen offers to
   correct it.
-- Kitchen never removes anything from the list.
+- Kitchen removes nothing from the list until you put your shopping away.
 
-After shopping, add what you bought to the stock. Until then it still counts as missing.
+The list must support descriptions and removing entries, as lists of the Local to-do integration
+do.
 
-The list must support descriptions, as lists of the Local to-do integration do.
+### Put away shopping
+
+Tick off what you buy on the shopping list. At home, press **Put away shopping** on the **Stock**
+page. It shows everything that is ticked off, by day, with the item, the amount from the list and
+the usual stockroom.
+
+- Correct the amount, unit or stockroom if they differ from what you bought.
+- Choose another item if you bought something else, such as bacon instead of guanciale.
+- **Don't store** takes an entry off the list without adding it to the stock, such as baking paper.
+  **Don't store any** does that for a whole day, for example if you have counted your stock since.
+- **Add item** is for what was not on the list.
+- An entry without an item stays on the list. Choose the item, or press **New item** to add it to
+  the catalog when you store.
+
+The button at the bottom stores everything at once and takes it off the shopping list. If something
+is wrong, such as a missing amount, Kitchen marks it and stores nothing yet.
+
+Until you put it away, what you bought still counts as missing for your planned meals.
 
 ## Timers
 
@@ -153,8 +171,8 @@ Kitchen uses its own colors.
 
 ## Connect Claude
 
-Claude can import and change recipes, items, stock and the meal plan, and fill the shopping list,
-through Home Assistant.
+Claude can import and change recipes, items, stock and the meal plan, fill the shopping list, and
+put your shopping away, through Home Assistant.
 
 1. In Home Assistant, open **Settings > Devices & services**. Kitchen appears under
    **Discovered** as a Model Context Protocol Client. Add it.
