@@ -152,7 +152,7 @@ def create_app(database: Database, version: str) -> Starlette:
 
     def stock_page(request: Request) -> Response:
         with database.connect() as db:
-            rows = stock.overview(db)
+            rows = [row for row in stock.overview(db) if row["in_stock"]]
             rooms = [room["name"] for room in catalog.stockrooms(db)]
         return page(
             request,

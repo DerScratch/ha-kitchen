@@ -96,6 +96,29 @@ def test_count_changes_only_corrected_rows(client, onion):
     assert "7 pcs" in client.get("/").text
 
 
+def test_stock_page_hides_what_has_run_out(client, database):
+    with database.connect() as db:
+        milk = save_item(db, Item("Milk", "Fridge", "staple", "carton"))
+        rice = save_item(db, Item("Rice", "Pantry", "estimate"))
+    milk_row = {"item": milk, "stockroom": "Fridge"}
+    rice_row = {"item": rice, "stockroom": "Pantry"}
+
+    def shown():
+        return re.findall(r">(Milk|Rice)</a>", client.get("/").text)
+
+    assert shown() == []
+    counted = client.get("/stock/count").text
+    assert "Milk" in counted and "Rice" in counted
+
+    client.post("/stock/count", data={**milk_row, "was": "0", "now": "1"})
+    client.post(f"/items/{rice}/stock", data={"level": "low", "stockroom": "Pantry"})
+    assert sorted(shown()) == ["Milk", "Rice"]
+
+    client.post("/stock/quick", data={**milk_row, "action": "use"})
+    client.post("/stock/quick", data={**rice_row, "action": "empty"})
+    assert shown() == []
+
+
 def test_missing_things_are_not_found(client):
     for path in ("/items/9", "/recipes/9", "/recipes/9/edit"):
         assert client.get(path).status_code == 404

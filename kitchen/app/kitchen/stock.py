@@ -108,6 +108,7 @@ def overview(db: Connection, today: date | None = None) -> list[dict]:
     for row in rows.values():
         item = row["item"]
         expires = row["expires_on"]
+        row["in_stock"] = bool(row["amount"]) or row["level"] in (PLENTY, LOW)
         row["expired"] = bool(expires) and expires < today.isoformat()
         row["expires_soon"] = bool(expires) and expires <= (today + EXPIRY_WARNING).isoformat()
         row["low"] = row["level"] in (LOW, EMPTY) or (
