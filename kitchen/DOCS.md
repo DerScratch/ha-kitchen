@@ -24,6 +24,9 @@ than the item, add a conversion to the item, such as 1 carton = 1000 ml or 1 pcs
 
 ## Stock
 
+The page shows only what is in stock. When something has run out, add it again on the page
+of the item or with **Count stock**.
+
 **Count stock** lists every item by stockroom, for a quick check once a week. After
 cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
 and nothing changes until you confirm.

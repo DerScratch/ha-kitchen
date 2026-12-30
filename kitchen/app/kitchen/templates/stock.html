@@ -24,7 +24,7 @@
 {% if rooms | map(attribute=1) | select | list %}
 {{ ui.search("Search stock") }}
 {% else %}
-<p class="empty">Nothing in stock yet. Add <a href="{{ base }}/items">items</a> first, then count what you have.</p>
+<p class="empty">Nothing in stock. Add <a href="{{ base }}/items">items</a> first, then count what you have.</p>
 {% endif %}
 {% for room, rows in rooms if rows %}
 <section data-group>
@@ -48,7 +48,7 @@
         {{ action(row, level, level, item.name ~ ": " ~ level, row.level == level) }}
         {% endfor %}
         {% elif item.tracking == "staple" %}
-        {% if row.amount %}{{ action(row, "use", "Opened", "Opened one " ~ item.unit ~ " of " ~ item.name) }}{% endif %}
+        {{ action(row, "use", "Opened", "Opened one " ~ item.unit ~ " of " ~ item.name) }}
         {{ action(row, "add", "+1", "Add one " ~ item.unit ~ " of " ~ item.name) }}
         {% elif item.unit not in ["g", "ml", "kg", "l"] %}
         {{ action(row, "use", "−1", "Use one " ~ item.unit ~ " of " ~ item.name) }}
@@ -60,4 +60,7 @@
   </ul>
 </section>
 {% endfor %}
+{% if rooms | map(attribute=1) | select | list %}
+<p class="muted">Items that have run out are not shown. Add stock under <a href="{{ base }}/items">Items</a> or <a href="{{ base }}/stock/count">Count stock</a>.</p>
+{% endif %}
 {% endblock %}
