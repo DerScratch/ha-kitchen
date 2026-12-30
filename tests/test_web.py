@@ -6,6 +6,7 @@ from starlette.testclient import TestClient
 from kitchen import catalog, stock
 from kitchen.access import INGRESS_PROXY
 from kitchen.catalog import Item, save_item
+from kitchen.units import Conversion
 from kitchen.web import create_app
 
 INGRESS = {"X-Ingress-Path": "/api/hassio_ingress/abc"}
@@ -89,7 +90,7 @@ def test_cooking_takes_out_only_what_is_confirmed(client, onion):
 
 def test_count_changes_only_corrected_rows(client, onion):
     client.post(f"/items/{onion}/stock", data={"amount": "4", "stockroom": "Pantry"})
-    row = {"item": onion, "stockroom": "Pantry", "was": "4"}
+    row = {"item": onion, "stockroom": "Pantry", "was": "4", "opened_was": "", "opened_now": ""}
     client.post("/stock/quick", data={**row, "action": "use"})
     client.post("/stock/count", data={**row, "now": "4"})
     assert "3 pcs" in client.get("/").text
@@ -111,7 +112,10 @@ def test_stock_page_hides_what_has_run_out(client, database):
     counted = client.get("/stock/count").text
     assert "Milk" in counted and "Rice" in counted
 
-    client.post("/stock/count", data={**milk_row, "was": "0", "now": "1"})
+    client.post(
+        "/stock/count",
+        data={**milk_row, "was": "0", "now": "1", "opened_was": "", "opened_now": ""},
+    )
     client.post(f"/items/{rice}/stock", data={"level": "low", "stockroom": "Pantry"})
     assert sorted(shown()) == ["Milk", "Rice"]
 
@@ -174,3 +178,43 @@ def test_mcp_server_needs_the_key_from_every_client(app, database):
         response = core.post("/mcp", json=message, headers=headers)
         assert response.status_code == 200
         assert len(response.json()["result"]["tools"]) == 13
+
+
+def test_opened_package_on_every_page(client, database):
+    with database.connect() as db:
+        size = [Conversion("pack", 500, "g")]
+        pasta = save_item(db, Item("Pasta", "Pantry", "staple", "pack", conversions=size))
+        oil = save_item(db, Item("Oil", "Pantry", "staple", "bottle"))
+    pasta_row = {"item": pasta, "stockroom": "Pantry"}
+    oil_row = {"item": oil, "stockroom": "Pantry"}
+    for item_id in (pasta, oil):
+        client.post(f"/items/{item_id}/stock", data={"amount": "2", "stockroom": "Pantry"})
+
+    client.post("/stock/quick", data={**oil_row, "action": "open"})
+    client.post("/stock/quick", data={**oil_row, "left": "0.25"})
+    assert "1 bottle + ¼ open" in client.get("/").text
+    opened = {"opened_was": "", "opened_now": "80", "was": "2", "now": "2"}
+    client.post("/stock/count", data={**pasta_row, **opened})
+    assert "2 pack + 80 g open" in client.get("/").text
+    assert 'value="80"' in client.get("/stock/count").text
+    assert "80" in client.get(f"/items/{pasta}").text
+
+    form = recipe_form(
+        ingredient_item=["Pasta", "Oil"], ingredient_amount=["200", "1"], ingredient_unit=["g", ""]
+    )
+    client.post("/recipes/new", data=form)
+    assert 'value="200"' in client.get("/recipes/1/cook").text
+    used = {f"use-{pasta}": "200", f"unit-{pasta}": "g", f"left-{oil}": "new"}
+    client.post("/recipes/1/cook", data={"item": [pasta, oil], **used})
+    page = client.get("/").text
+    assert "1 pack + 380 g open" in page and "1 open" in page
+
+    client.post("/stock/quick", data={**oil_row, "left": "1", "action": "finish"})
+    assert "Oil" not in client.get("/").text
+
+
+def test_pieces_bought_by_weight(client, onion):
+    bought = {"amount": "1", "unit": "kg", "pieces": "8", "stockroom": "Pantry"}
+    client.post(f"/items/{onion}/stock", data=bought)
+    page = client.get(f"/items/{onion}").text
+    assert "8 pcs" in page and "1 pcs = 125 g" in page

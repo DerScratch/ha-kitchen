@@ -30,8 +30,12 @@ Adding a recipe:
 
 Items are generic products ("Onion", not "2 chopped onions"), in the language the catalog
 already uses. How an item is tracked:
-- staple: always kept in reserve, like milk, oil or salt. Only unopened packages count, in
-  a unit such as carton or bottle. Opening one takes it out of stock.
+- staple: comes in packages and is kept in reserve, like milk, oil, rice or pasta. Counted in
+  closed packages, in a unit such as carton or bottle, plus how much is left of the opened
+  one. Add the package size as a conversion, such as 1 pack = 500 g, so that recipes can take
+  out exact amounts. Every package counts as this size: a 1 kg bag is 2 packs. min_amount
+  counts closed packages only. Turn off track_opened for things like salt or yeast: then
+  opening a package takes it out of stock.
 - measured: an exact amount, like 10 pcs of onions or 500 g of minced meat.
 - estimate: only plenty, low or empty, for things nobody wants to count.
 Give every item one of these tags, which group the stock: {", ".join(catalog.CATEGORIES)}.
@@ -40,7 +44,9 @@ Turn on track_expiry only for things that spoil, mainly meat and dairy.
 
 Units: {", ".join(STANDARD_UNITS)}, or any singular word such as pcs, can, clove or
 bunch. Weights and volumes convert by themselves. If a recipe uses another kind of unit than
-the item, give the item a conversion, such as 1 pcs = 150 g for onions.
+the item, give the item a conversion, such as 1 pcs = 150 g for onions. Count vegetables and
+fruit in pcs. When they were bought by weight, add the weight and, if the user counted them,
+the pieces: Kitchen then learns the average weight.
 
 Never take ingredients out of stock on your own. After the user has cooked, propose the
 changes from check_recipe and call change_stock once they confirm.
@@ -80,6 +86,9 @@ class ItemInput(Input):
         float, Field(description="Staples: restock when fewer unopened packages are left")
     ] = 1
     rebuy_amount: Annotated[float, Field(description="Staples: packages to buy at once")] = 1
+    track_opened: Annotated[
+        bool, Field(description="Staples: also track how much is left of the opened package")
+    ] = True
     track_expiry: bool = False
     conversions: list[ConversionInput] = []
 
@@ -95,6 +104,7 @@ class ItemChanges(Input):
     aliases: list[str] | None = None
     min_amount: float | None = None
     rebuy_amount: float | None = None
+    track_opened: bool | None = None
     track_expiry: bool | None = None
     conversions: list[ConversionInput] | None = None
 
@@ -143,13 +153,22 @@ class RecipeChanges(Input):
 class StockChange(Input):
     item: Annotated[str, Field(description="Name or alias of a catalog item")]
     action: Annotated[
-        Literal["add", "use", "set"],
-        Field(description="set corrects the total after counting, or sets the level"),
+        Literal["add", "use", "set", "open", "set_opened"],
+        Field(
+            description="set corrects the total after counting (staples: closed packages), or "
+            "sets the level. open opens a closed package of a staple. set_opened sets how much "
+            "is left of the opened one, 0 if it is empty"
+        ),
     ]
     amount: Annotated[
-        float | None, Field(description="For staple and measured items. Opened a staple: use 1")
+        float | None,
+        Field(description="For staple and measured items. Not with open. 0.5 pack is half of it"),
     ] = None
     unit: Annotated[str | None, Field(description="The item's own unit if left out")] = None
+    pieces: Annotated[
+        float | None,
+        Field(description="With add by weight, for items in pcs: how many the user counted"),
+    ] = None
     level: Annotated[Level | None, Field(description="For estimated items, with set")] = None
     stockroom: Annotated[
         str | None, Field(description="Only if it differs from the item's stockroom")
@@ -333,11 +352,12 @@ def create_server(database: Database, version: str) -> MCPServer:
         """Compare a recipe with the stock.
 
         Status "check" means that the user has to look, for the given reason. "uses" is what
-        cooking takes out of a measured item, in the item's unit.
+        cooking takes out of stock, in the given unit.
         """
         with database.connect() as db:
             recipe = recipes.get_recipe(db, recipe_id)
             recipe = recipes.scale(recipe, servings) if servings else recipe
+            needs = [(need, *recipes.use_amount(need)) for need in recipes.needs(db, recipe)]
             return {
                 "title": recipe.title,
                 "servings": recipe.servings,
@@ -348,11 +368,11 @@ def create_server(database: Database, version: str) -> MCPServer:
                         "status": need.status,
                         "reason": need.reason,
                         "in_stock": need.in_stock,
-                        "uses": rounded(need.amount),
-                        "unit": need.item.unit,
+                        "uses": rounded(amount),
+                        "unit": unit,
                         "optional": need.optional,
                     }
-                    for need in recipes.needs(db, recipe)
+                    for need, amount, unit in needs
                 ],
             }
 
@@ -373,7 +393,9 @@ def create_server(database: Database, version: str) -> MCPServer:
                         "item": row["item"].name,
                         "stockroom": row["stockroom"],
                         "tracking": row["item"].tracking,
-                        "in_stock": stock.describe(row["item"], row["amount"], row["level"]),
+                        "in_stock": stock.describe(
+                            row["item"], row["amount"], row["level"], row["opened"]
+                        ),
                         "low": row["low"],
                         "expires_on": row["expires_on"],
                         "expired": row["expired"],
@@ -394,9 +416,8 @@ def create_server(database: Database, version: str) -> MCPServer:
             for change in changes:
                 item = catalog.item_by_name(db, change.item)
                 missing = apply_change(db, item, change)
-                amount = stock.total(db, item.id)
-                level = stock.level(db, item.id) if item.tracking == catalog.ESTIMATE else None
-                result = {"item": item.name, "in_stock": stock.describe(item, amount, level)}
+                item = catalog.get_item(db, item.id)
+                result = {"item": item.name, "in_stock": stock.summary(db, item)}
                 if missing:
                     result["note"] = (
                         "The recorded stock was "
@@ -415,12 +436,24 @@ def apply_change(db: Connection, item: catalog.Item, change: StockChange) -> flo
             raise KitchenError(f"'{item.name}': use a level only with set and without an amount.")
         stock.set_level(db, item, change.level, change.stockroom)
         return 0
+    if change.pieces is not None and change.action != "add":
+        raise KitchenError(f"'{item.name}': pieces are only possible with add.")
+    if change.action == "open":
+        if change.amount not in (None, 1):
+            raise KitchenError(f"'{item.name}': only one package can be opened at a time.")
+        return stock.open_package(db, item, change.stockroom)
     if change.amount is None:
         raise KitchenError(f"'{item.name}': the amount or level is missing.")
     if change.expires_on and change.action != "add":
         raise KitchenError(f"'{item.name}': an expiry date is only possible with add.")
     unit = normalize_unit(change.unit or "")
-    if change.action == "add":
+    if change.pieces is not None:
+        stock.add_weighed(
+            db, item, change.amount, unit, change.pieces, change.stockroom, change.expires_on
+        )
+    elif change.action == "set_opened":
+        stock.set_opened(db, item, change.amount, unit, change.stockroom)
+    elif change.action == "add":
         stock.add(db, item, change.amount, unit, change.stockroom, change.expires_on)
     elif change.action == "set":
         stock.set_total(db, item, change.amount, unit, change.stockroom)
@@ -466,7 +499,11 @@ def item_data(item: catalog.Item) -> dict[str, Any]:
         "conversions": [conversion._asdict() for conversion in item.conversions],
     }
     if item.tracking == catalog.STAPLE:
-        data |= {"min_amount": item.min_amount, "rebuy_amount": item.rebuy_amount}
+        data |= {
+            "min_amount": item.min_amount,
+            "rebuy_amount": item.rebuy_amount,
+            "track_opened": item.track_opened,
+        }
     return data
 
 

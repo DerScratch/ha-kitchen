@@ -18,9 +18,11 @@ def db(database):
     with database.connect() as connection:
         for item in [
             Item("Onion", "Pantry", aliases=["Zwiebel"], conversions=[Conversion("pcs", 150, "g")]),
-            Item("Milk", "Fridge", "staple", "carton", min_amount=2),
+            Item("Milk", "Fridge", "staple", "carton", min_amount=2, track_opened=False),
             Item("Minced meat", "Fridge", unit="g", track_expiry=True),
             Item("Rice", "Pantry", "estimate"),
+            Item("Pasta", "Pantry", "staple", "pack", conversions=[Conversion("pack", 500, "g")]),
+            Item("Oil", "Pantry", "staple", "bottle"),
         ]:
             save_item(connection, item)
         yield connection

@@ -11,8 +11,7 @@ nothing to configure and no separate login.
 Every ingredient and everything you buy is an item. How it is tracked decides how much
 work it is:
 
-- **Staple**, such as milk or oil: only unopened packages count. Press **Opened** when you
-  open one.
+- **Staple**, such as milk, oil or pasta: closed packages, and what is left of the opened one.
 - **Measured**, such as 10 onions or 500 g of minced meat: an exact amount.
 - **Estimate**, such as rice: plenty, low or empty.
 
@@ -21,6 +20,29 @@ from three days before they expire.
 
 Weights convert to weights and volumes to volumes. If a recipe uses another kind of unit
 than the item, add a conversion to the item, such as 1 carton = 1000 ml or 1 pcs = 150 g.
+
+### Opened packages
+
+Press **Opened** when you open a package of a staple. It then shows as "1 bottle + 1 open".
+Choose what is left, such as ½, or press **Empty** when it is used up. Only closed packages
+count for restocking.
+
+Add the package size to the item as a conversion, such as 1 pack = 500 g. Recipes can then
+take exact amounts out of the opened package, open the next one when it is used up, and tell
+you if there is not enough. All packages of an item count as the same size, so a 1 kg bag of
+pasta is 2 packs.
+
+For things like salt or yeast, turn off **Track what is left of the opened one**. Opening a
+package then takes it out of stock.
+
+### Pieces and weights
+
+Count onions or carrots in pieces, and add a conversion such as 1 pcs = 125 g. When you add
+1 kg, Kitchen suggests 8 pieces. If you count a different number, enter that, and Kitchen
+remembers the new average weight. Recipes show both units.
+
+Because weights are averages, Kitchen asks you to check when the stock is at most 15 % too
+small, instead of calling it missing.
 
 ## Stock
 

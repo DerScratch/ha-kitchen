@@ -1,12 +1,19 @@
 """The catalog of items that recipes use and that can be bought, and the stockrooms."""
 
 import difflib
+import math
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from sqlite3 import Connection
 
 from .errors import KitchenError, NotFoundError
-from .units import Conversion, check_amount, conversion_factor, normalize_unit
+from .units import (
+    STANDARD_UNITS,
+    Conversion,
+    check_amount,
+    conversion_factor,
+    normalize_unit,
+)
 
 STAPLE = "staple"
 MEASURED = "measured"
@@ -46,6 +53,9 @@ NO_CATEGORY = "Other"
 
 MAX_NAME_LENGTH = 100
 
+# Packages this close to a whole number are whole. The rest comes from converting units.
+WHOLE_TOLERANCE = 0.005
+
 
 @dataclass
 class Item:
@@ -58,9 +68,16 @@ class Item:
     # Only staples use these two: buy rebuy_amount once fewer than min_amount are left.
     min_amount: float = 1
     rebuy_amount: float = 1
+    # Only staples: keep an opened package in stock, with how much is left of it.
+    track_opened: bool = True
     track_expiry: bool = False
     conversions: list[Conversion] = field(default_factory=list)
     id: int | None = None
+
+    @property
+    def has_opened(self) -> bool:
+        """Whether stock is split into closed packages and an opened one."""
+        return self.tracking == STAPLE and self.track_opened
 
 
 def clean_name(text: str, what: str = "The name") -> str:
@@ -164,6 +181,7 @@ def items(db: Connection, item_id: int | None = None) -> list[Item]:
             min_amount=row["min_amount"],
             rebuy_amount=row["rebuy_amount"],
             track_expiry=bool(row["track_expiry"]),
+            track_opened=bool(row["track_opened"]),
             conversions=conversions.get(row["id"], []),
         )
         for row in db.execute(
@@ -239,8 +257,14 @@ def save_item(db: Connection, item: Item) -> int:
 
     unit = normalize_unit(clean_name(item.unit, "The unit"))
     conversions = _clean_conversions(item.conversions)
+    if item.has_opened and unit in STANDARD_UNITS:
+        raise KitchenError(
+            f"A staple is counted in packages, not in {unit}. Use a unit such as pack, and add "
+            f"its size as a conversion, such as 1 pack = 500 g."
+        )
     if item.id is not None:
-        _adapt_stock(db, get_item(db, item.id), item.tracking, unit, conversions)
+        new = replace(item, unit=unit, conversions=conversions)
+        _adapt_stock(db, get_item(db, item.id), new)
 
     values = {
         "id": item.id,
@@ -252,11 +276,12 @@ def save_item(db: Connection, item: Item) -> int:
         "min_amount": check_amount(item.min_amount, "The minimum"),
         "rebuy_amount": check_amount(item.rebuy_amount, "The amount to buy"),
         "track_expiry": item.track_expiry,
+        "track_opened": item.track_opened,
     }
     if item.id is None:
         item_id = db.execute(
             """INSERT INTO item VALUES (:id, :key, :name, :stockroom_id, :tracking, :unit,
-            :min_amount, :rebuy_amount, :track_expiry)""",
+            :min_amount, :rebuy_amount, :track_expiry, :track_opened)""",
             values,
         ).lastrowid
     else:
@@ -264,7 +289,8 @@ def save_item(db: Connection, item: Item) -> int:
         db.execute(
             """UPDATE item SET key = :key, name = :name, stockroom_id = :stockroom_id,
             tracking = :tracking, unit = :unit, min_amount = :min_amount,
-            rebuy_amount = :rebuy_amount, track_expiry = :track_expiry WHERE id = :id""",
+            rebuy_amount = :rebuy_amount, track_expiry = :track_expiry,
+            track_opened = :track_opened WHERE id = :id""",
             values,
         )
 
@@ -317,23 +343,53 @@ def _clean_conversions(conversions: list[Conversion]) -> list[Conversion]:
     return cleaned
 
 
-def _adapt_stock(
-    db: Connection, old: Item, tracking: str, unit: str, conversions: list[Conversion]
-) -> None:
+def _adapt_stock(db: Connection, old: Item, new: Item) -> None:
     """Keep existing stock correct when an item changes how it is tracked."""
     db.execute(
         "DELETE FROM stock WHERE item_id = ? AND level = 'empty' AND ? <> 'estimate'",
-        (old.id, tracking),
+        (old.id, new.tracking),
     )
     if not db.execute("SELECT 1 FROM stock WHERE item_id = ?", (old.id,)).fetchone():
         return
-    if (old.tracking == ESTIMATE) != (tracking == ESTIMATE):
+    if (old.tracking == ESTIMATE) != (new.tracking == ESTIMATE):
         raise KitchenError(f"Remove the stock of '{old.name}' before you change its tracking.")
-    if tracking != ESTIMATE and unit != old.unit:
-        factor = conversion_factor(old.unit, unit, conversions)
+    if new.tracking == ESTIMATE:
+        return
+    if new.unit != old.unit:
+        factor = conversion_factor(old.unit, new.unit, new.conversions)
         if factor is None:
             raise KitchenError(
                 f"'{old.name}' has stock in {old.unit}. Add a conversion from {old.unit} to "
-                f"{unit}, or remove the stock first."
+                f"{new.unit}, or remove the stock first."
             )
         db.execute("UPDATE stock SET amount = amount * ? WHERE item_id = ?", (factor, old.id))
+    if new.has_opened:
+        _split_packages(db, old.id)
+    elif new.tracking == STAPLE:
+        db.execute("DELETE FROM stock WHERE item_id = ? AND opened", (old.id,))
+    else:
+        db.execute("UPDATE stock SET opened = 0 WHERE item_id = ?", (old.id,))
+
+
+def _split_packages(db: Connection, item_id: int) -> None:
+    """Turn 2.25 packages into 2 closed ones and an opened one that is a quarter full."""
+    for row in db.execute("SELECT * FROM stock WHERE item_id = ?", (item_id,)).fetchall():
+        closed = math.floor(row["amount"] + WHOLE_TOLERANCE)
+        left = row["amount"] - closed
+        if row["opened"] and row["amount"] <= 1 + WHOLE_TOLERANCE:
+            continue
+        db.execute("DELETE FROM stock WHERE id = ?", (row["id"],))
+        for amount, opened in ((closed, False), (left, True)):
+            if amount > WHOLE_TOLERANCE:
+                db.execute(
+                    """INSERT INTO stock (item_id, stockroom_id, amount, expires_on, opened_on,
+                    opened) VALUES (?, ?, ?, ?, ?, ?)""",
+                    (
+                        item_id,
+                        row["stockroom_id"],
+                        amount,
+                        row["expires_on"],
+                        row["opened_on"] if opened else None,
+                        opened,
+                    ),
+                )

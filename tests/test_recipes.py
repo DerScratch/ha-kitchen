@@ -84,3 +84,40 @@ def test_units_without_conversion_must_be_checked(db, item):
     stock.add(db, item("Minced meat"), 500)
     need = recipes.needs(db, save(db, Ingredient("Minced meat", 2, "pack")))[0]
     assert (need.status, need.reason) == ("check", "No conversion from pack to g.")
+
+
+def test_packages_are_compared_by_amount(db, item):
+    recipe = save(db, Ingredient("Pasta", 600, "g"), Ingredient("Oil", 2, "tbsp"))
+
+    def statuses():
+        return [need.status for need in recipes.needs(db, recipe)]
+
+    assert statuses() == ["missing", "missing"]
+    stock.add(db, item("Pasta"), 1)
+    stock.set_opened(db, item("Oil"), 0.5)
+    assert statuses() == ["missing", "check"]
+    stock.set_opened(db, item("Pasta"), 100, "g")
+    stock.add(db, item("Oil"), 1)
+    assert statuses() == ["enough", "enough"]
+    assert recipes.use_amount(recipes.needs(db, recipe)[0]) == (pytest.approx(600), "g")
+
+
+def test_average_weights_leave_room_for_doubt(db, item):
+    recipe = save(db, Ingredient("Onion", 500, "g"), Ingredient("Minced meat", 500, "g"))
+    stock.add(db, item("Onion"), 3)
+    stock.add(db, item("Minced meat"), 480)
+    assert [need.status for need in recipes.needs(db, recipe)] == ["check", "missing"]
+
+
+@pytest.mark.parametrize(
+    ("name", "amount", "unit", "text"),
+    [
+        ("Onion", 360, "g", "about 2–3 pcs"),
+        ("Onion", 2, "pcs", "about 300 g"),
+        ("Onion", 2, "tbsp", ""),
+        ("Minced meat", 300, "g", ""),
+        ("Onion", None, None, ""),
+    ],
+)
+def test_amounts_are_also_shown_in_the_other_unit(item, name, amount, unit, text):
+    assert recipes.other_unit(item(name), Ingredient(name, amount, unit)) == text

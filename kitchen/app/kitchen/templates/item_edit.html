@@ -29,7 +29,7 @@
       <select name="tracking" data-tracking-select>
         {% for value, label in [
           ("measured", "Measured: exact amount"),
-          ("staple", "Staple: unopened packages"),
+          ("staple", "Staple: packages"),
           ("estimate", "Estimate: plenty, low, empty"),
         ] %}
         <option value="{{ value }}"{% if item and item.tracking == value %} selected{% endif %}>{{ label }}</option>
@@ -39,11 +39,12 @@
     <label class="not-estimate">Counted in<input name="unit" value="{{ item.unit if item else 'pcs' }}" list="units" autocapitalize="none"></label>
     <label class="only-staple">Restock below<input name="min_amount" value="{{ item.min_amount | number if item else 1 }}" inputmode="decimal"></label>
     <label class="only-staple">Buy<input name="rebuy_amount" value="{{ item.rebuy_amount | number if item else 1 }}" inputmode="decimal"></label>
+    <label class="checkbox wide only-staple"><input type="checkbox" name="track_opened"{% if not item or item.track_opened %} checked{% endif %}> Track what is left of the opened one</label>
     <label class="checkbox wide"><input type="checkbox" name="track_expiry"{% if item and item.track_expiry %} checked{% endif %}> Track expiry dates</label>
   </section>
   <section>
     <h2>Conversions</h2>
-    <p>Only needed when recipes use another kind of unit, such as 1 carton = 1000 ml.</p>
+    <p>Only needed when recipes use another kind of unit, such as 1 pcs = 150 g. For staples, this is the package size, such as 1 pack = 500 g.</p>
     <div data-rows>
       {% for conversion in item.conversions if item %}{{ conversion_row(conversion) }}{% endfor %}
     </div>

@@ -25,7 +25,25 @@ function showTags() {
 }
 showTags();
 
+// Suggest a number of pieces for a weight. What the person typed stays.
+const GRAMS = { mg: 0.001, g: 1, kg: 1000, oz: 28.3495, lb: 453.592 };
+
+function suggestPieces(form) {
+  const label = form?.querySelector("[data-pieces]");
+  if (!label) return;
+  const input = label.querySelector("input");
+  const grams = GRAMS[form.elements.unit.value.trim().toLowerCase()];
+  label.hidden = !grams;
+  input.disabled = !grams;
+  if (!grams || input.dataset.typed) return;
+  const amount = Number(form.elements.amount.value.replace(",", "."));
+  const pieces = Math.round((amount * grams) / label.dataset.pieces);
+  input.value = pieces > 0 && Number.isFinite(pieces) ? pieces : "";
+}
+
 document.addEventListener("input", (event) => {
+  if (event.target.name === "pieces") event.target.dataset.typed = event.target.value;
+  else suggestPieces(event.target.form);
   if (event.target.name === "tags") showTags();
   if (!event.target.matches("[data-search]")) return;
   searchText = event.target.value;
@@ -38,6 +56,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-submit]")) event.target.form.requestSubmit();
   if (event.target.matches("[data-tracking-select]")) {
     event.target.form.dataset.tracking = event.target.value;
   }
@@ -123,5 +142,8 @@ setInterval(countDown, 1000);
 
 // Going back shows the page as it was left, including the mark that it was sent.
 addEventListener("pageshow", () => {
-  for (const form of document.forms) delete form.dataset.sending;
+  for (const form of document.forms) {
+    delete form.dataset.sending;
+    suggestPieces(form);
+  }
 });

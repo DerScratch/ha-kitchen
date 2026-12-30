@@ -6,6 +6,7 @@ from sqlite3 import Connection
 from . import stock
 from .catalog import (
     ESTIMATE,
+    MEASURED,
     STAPLE,
     Item,
     clean_name,
@@ -16,12 +17,23 @@ from .catalog import (
     unknown_items_message,
 )
 from .errors import KitchenError, NotFoundError
-from .units import check_amount, conversion_factor, normalize_unit
+from .units import (
+    STANDARD_UNITS,
+    check_amount,
+    conversion_factor,
+    format_amount,
+    format_pieces,
+    is_weight,
+    normalize_unit,
+)
 
 # How an ingredient compares with the stock
 ENOUGH = "enough"
 MISSING = "missing"
 CHECK = "check"  # The app can't tell, for example because an opened pack may be left.
+
+# Weights of pieces are averages, so stock this close to the needed amount may be enough.
+CLOSE_CALL = 0.85
 
 
 @dataclass
@@ -226,6 +238,28 @@ def needs(db: Connection, recipe: Recipe) -> list[Need]:
     return [_need(db, all_items[item_id], lines) for item_id, lines in by_item.items()]
 
 
+def use_amount(need: Need) -> tuple[float | None, str]:
+    """Return what cooking uses, for packages in g or ml if their size is known."""
+    if need.item.has_opened and (size := stock.package_size(need.item)):
+        return need.amount and need.amount * size[0], size[1]
+    return need.amount, need.item.unit
+
+
+def other_unit(item: Item, line: Ingredient) -> str:
+    """Write an amount in pieces also as a weight, and the other way round."""
+    if line.amount is None or item.tracking != MEASURED:
+        return ""
+    if is_weight(line.unit):
+        # Without a conversion of its own, the item is not counted in pieces.
+        pieces = item.unit if item.unit not in STANDARD_UNITS else "pcs"
+        factor = conversion_factor(line.unit, pieces, item.conversions)
+        return f"about {format_pieces(line.amount * factor)} {pieces}" if factor else ""
+    if line.unit in STANDARD_UNITS:
+        return ""
+    factor = conversion_factor(line.unit, "g", item.conversions)
+    return f"about {format_amount(line.amount * factor)} g" if factor else ""
+
+
 def _need(db: Connection, item: Item, lines: list[Ingredient]) -> Need:
     optional = all(line.optional for line in lines)
     if item.tracking == ESTIMATE:
@@ -234,7 +268,9 @@ def _need(db: Connection, item: Item, lines: list[Ingredient]) -> Need:
         return Need(item, status, level, optional=optional)
 
     in_stock = stock.total(db, item.id)
-    text = stock.describe(item, in_stock, None)
+    text = stock.summary(db, item)
+    if item.has_opened:
+        return _package_need(item, lines, in_stock, text, optional)
     if item.tracking == STAPLE:
         if in_stock:
             return Need(item, ENOUGH, text, optional=optional)
@@ -242,6 +278,7 @@ def _need(db: Connection, item: Item, lines: list[Ingredient]) -> Need:
         return Need(item, CHECK, text, reason, optional=optional)
 
     amount = 0.0
+    average = False
     for line in lines:
         if line.amount is None:
             continue
@@ -251,6 +288,29 @@ def _need(db: Connection, item: Item, lines: list[Ingredient]) -> Need:
                 return Need(item, MISSING, text, optional=optional)
             reason = f"No conversion from {line.unit} to {item.unit}."
             return Need(item, CHECK, text, reason, optional=optional)
+        amount += line.amount * factor
+        average = average or conversion_factor(line.unit, item.unit, []) is None
+    status, reason = MISSING, ""
+    if in_stock > 0 and in_stock - amount > -stock.SMALLEST_AMOUNT:
+        status = ENOUGH
+    elif average and in_stock > 0 and in_stock >= amount * CLOSE_CALL:
+        status, reason = CHECK, "Just short, but weights are averages. It may be enough."
+    return Need(item, status, text, reason, amount=amount or None, optional=optional)
+
+
+def _package_need(
+    item: Item, lines: list[Ingredient], in_stock: float, text: str, optional: bool
+) -> Need:
+    amount = 0.0
+    for line in lines:
+        if line.amount is None:
+            continue
+        factor = conversion_factor(line.unit, item.unit, item.conversions)
+        if factor is None:
+            # As without tracking the opened one, a closed package counts as enough.
+            status = ENOUGH if in_stock >= 1 else CHECK if in_stock else MISSING
+            reason = f"No conversion from {line.unit} to {item.unit}." if status == CHECK else ""
+            return Need(item, status, text, reason, optional=optional)
         amount += line.amount * factor
     enough = in_stock > 0 and in_stock - amount > -stock.SMALLEST_AMOUNT
     return Need(item, ENOUGH if enough else MISSING, text, amount=amount or None, optional=optional)
