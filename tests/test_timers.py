@@ -6,10 +6,11 @@ import pytest
 from starlette.testclient import TestClient
 
 from kitchen.access import INGRESS_PROXY
+from kitchen.timers import timer_name
 from kitchen.web import create_app, format_clock
 
 START = "/recipes/1/steps/1/timer"
-NAME = "Soup, step 1"
+NAME = "Soup step 1"
 
 
 class HomeAssistant:
@@ -120,3 +121,7 @@ def test_problems_are_explained(client, home_assistant, monkeypatch):
 
 def test_clock():
     assert [format_clock(seconds) for seconds in (5, 630, 3725)] == ["0:05", "10:30", "1:02:05"]
+
+
+def test_name_can_be_spoken():
+    assert timer_name("Mum's stir-fry, quick (vegan)!", 2) == "Mum's stir-fry quick vegan step 2"

@@ -6,6 +6,7 @@ Like all of these timers, they are lost when Home Assistant restarts.
 """
 
 import json
+import re
 from dataclasses import dataclass
 
 from . import supervisor
@@ -33,7 +34,9 @@ class Timer:
 
 def timer_name(title: str, step: int) -> str:
     """Return the name that identifies the timer, also in the notification and by voice."""
-    return f"{title}, step {step}"
+    # Assist drops punctuation from what is said and then needs an exact match.
+    words = re.sub(r"[^\w\s]+(?!\w)|(?<!\w)[^\w\s]+", "", title).split()
+    return " ".join([*words, f"step {step}"])
 
 
 def running() -> dict[str, Timer]:
