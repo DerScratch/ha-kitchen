@@ -1,7 +1,7 @@
 name: Kitchen
 # The release workflow sets this after it has published the matching image.
 # Do not change it by hand: Home Assistant would offer an image that doesn't exist.
-version: "0.6.0"
+version: "0.7.0"
 slug: kitchen
 description: Recipes, pantry stock and meal planning
 url: https://github.com/DerScratch/ha-kitchen
