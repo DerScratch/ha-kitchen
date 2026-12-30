@@ -3,6 +3,25 @@
 {% set section = "recipes" %}
 {% set scaled = recipe.servings != original.servings %}
 {% block title %}{{ recipe.title }}{% endblock %}
+{% macro quantity(line, need) %}
+<span class="quantity">{% if line.amount is not none %}{{ line.amount | amount }} {{ line.unit }}
+  {%- if other_unit(need.item, line) %}<small>{{ other_unit(need.item, line) }}</small>{% endif %}
+{% endif %}</span>
+{% endmacro %}
+{% macro item_link(line) %}
+<a href="{{ base }}/items/{{ line.item_id }}">{{ line.item }}</a>
+{% if line.note %}<span class="muted">{{ line.note }}</span>{% endif %}
+{% if line.optional %}<span class="muted">(optional)</span>{% endif %}
+{% endmacro %}
+{% macro status(need) %}
+<span class="status {{ need.status }}" title="{{ need.reason }}">
+  {{- {"enough": "In stock", "missing": "Missing", "check": "Check"}[need.status] -}}
+  {% if need.status != "enough" %}<small>{{ need.in_stock }}</small>{% endif %}
+</span>
+{% endmacro %}
+{% macro in_stock(line) %}
+<span class="status"><small>{{ others[line.item_id].in_stock }}</small></span>
+{% endmacro %}
 {% block main %}
 <header>
   <h1>{{ recipe.title }}</h1>
@@ -14,34 +33,78 @@
   {% for tag in recipe.tags %}<span class="chip">{{ tag }}</span>{% endfor %}
 </p>
 
+{{ ui.error_box(error) }}
 <section>
   <h2>Ingredients</h2>
-  <form class="servings">
-    <label>Servings <input class="number" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal"></label>
-    <button>Scale</button>
-    {% if scaled %}<a href="{{ base }}/recipes/{{ recipe.id }}">Back to {{ original.servings | amount }}</a>{% endif %}
-  </form>
-  <ul>
-    {% for line in recipe.ingredients %}
-    {% set need = needs[line.item_id] %}
-    <li>
-      <span class="quantity">{% if line.amount is not none %}{{ line.amount | amount }} {{ line.unit }}
-        {%- if other_unit(need.item, line) %}<small>{{ other_unit(need.item, line) }}</small>{% endif %}
-      {% endif %}</span>
-      <div class="grow">
-        <a href="{{ base }}/items/{{ line.item_id }}">{{ line.item }}</a>
-        {% if line.note %}<span class="muted">{{ line.note }}</span>{% endif %}
-        {% if line.optional %}<span class="muted">(optional)</span>{% endif %}
-      </div>
-      <span class="status {{ need.status }}" title="{{ need.reason }}">
-        {{- {"enough": "In stock", "missing": "Missing", "check": "Check"}[need.status] -}}
-        {% if need.status != "enough" %}<small>{{ need.in_stock }}</small>{% endif %}
-      </span>
-    </li>
-    {% else %}
-    <li class="muted">No ingredients.</li>
+  <form action="{{ base }}/recipes/{{ recipe.id }}" data-inline>
+    <div class="servings">
+      <label>Servings <input class="number" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal"></label>
+      <button>Scale</button>
+      {% if scaled %}<a href="{{ base }}/recipes/{{ recipe.id }}{{ unscaled_query }}">Back to {{ original.servings | amount }}</a>{% endif %}
+    </div>
+    <ul>
+      {% for line in recipe.ingredients if not line.choice %}
+      <li>
+        {{ quantity(line, needs[line.item_id]) }}
+        <div class="grow">{{ item_link(line) }}</div>
+        {{ status(needs[line.item_id]) }}
+      </li>
+      {% else %}
+      {% if not choices %}<li class="muted">No ingredients.</li>{% endif %}
+      {% endfor %}
+    </ul>
+    {% for row in choices %}
+    {% set choice = row.choice %}
+    {% set type = "radio" if choice.pick == "one" else "checkbox" %}
+    <fieldset>
+      <legend>{{ choice.name }}
+        <span class="muted">
+          {{- "pick one" if choice.pick == "one" else "pick any" }}
+          {%- if choice.amount is not none %}, {{ choice.amount | amount }} {{ choice.unit }} in total{% endif %}
+          {%- if choice.optional %}, optional{% endif -%}
+        </span>
+      </legend>
+      {% if not row.picked and not choice.optional %}<p class="error">Pick at least one.</p>{% endif %}
+      <ul>
+        {% if choice.optional and choice.pick == "one" %}
+        <li>
+          <span class="quantity"></span>
+          <label class="grow pick"><input type="radio" name="{{ row.field }}" value="" data-submit{% if not row.picked %} checked{% endif %}> None</label>
+        </li>
+        {% endif %}
+        {% for name, whole_lines in row.options.items() %}
+        {% set picked = name in row.picked %}
+        {% set lines = row.picked[name] if picked else whole_lines %}
+        {% set single = lines | length == 1 and lines[0].item == name %}
+        <li>
+          {% if single %}{{ quantity(lines[0], needs[lines[0].item_id] if picked else others[lines[0].item_id]) }}{% else %}<span class="quantity"></span>{% endif %}
+          <label class="grow pick">
+            <input type="{{ type }}" name="{{ row.field }}" value="{{ name }}" data-submit{% if picked %} checked{% endif %}>
+            <span>{{ name }}{% if single and lines[0].note %} <span class="muted">{{ lines[0].note }}</span>{% endif %}</span>
+          </label>
+          {% if single %}{{ status(needs[lines[0].item_id]) if picked else in_stock(lines[0]) }}{% endif %}
+        </li>
+        {% if not single %}
+        {% for line in lines %}
+        <li class="part">
+          {{ quantity(line, needs[line.item_id] if picked else others[line.item_id]) }}
+          <div class="grow">{{ item_link(line) }}</div>
+          {{ status(needs[line.item_id]) if picked else in_stock(line) }}
+        </li>
+        {% endfor %}
+        {% endif %}
+        {% endfor %}
+        {% if choice.pick == "any" %}
+        <li>
+          <span class="quantity"></span>
+          <input class="grow" name="{{ row.field }}" list="items" placeholder="Something else" aria-label="Something else for {{ choice.name }}" autocomplete="off" data-submit>
+        </li>
+        {% endif %}
+      </ul>
+    </fieldset>
     {% endfor %}
-  </ul>
+    {% if items %}<datalist id="items">{% for item in items %}<option value="{{ item.name }}">{% endfor %}</datalist>{% endif %}
+  </form>
 </section>
 
 {% if recipe.steps %}
@@ -49,17 +112,17 @@
   <h2>Steps</h2>
   <ol>
     {% for step in recipe.steps %}
-    <li>{{ step.text }}
+    <li value="{{ step.number }}">{{ step.text }}
       {%- if step.timer_minutes %}
-      {% set timer = timers[loop.index] %}
-      <form class="timer" method="post" action="{{ base }}/recipes/{{ recipe.id }}/steps/{{ loop.index }}/timer" data-inline>
-        {% if scaled %}<input type="hidden" name="servings" value="{{ recipe.servings | number }}">{% endif %}
+      {% set timer = timers[step.number] %}
+      <form class="timer" method="post" action="{{ base }}/recipes/{{ recipe.id }}/steps/{{ step.number }}/timer" data-inline>
+        {% for name, value in state %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
         {% if timer %}
         <span class="countdown" role="timer"{% if not timer.paused %} data-seconds-left="{{ timer.seconds_left }}"{% endif %}>{{ timer.seconds_left | clock }}</span>
         {% if timer.paused %}<span class="muted">Paused</span>{% endif %}
-        <button name="cancel" value="1" aria-label="Cancel timer of step {{ loop.index }}">Cancel timer</button>
+        <button name="cancel" value="1" aria-label="Cancel timer of step {{ step.number }}">Cancel timer</button>
         {% else %}
-        <button aria-label="Start timer of step {{ loop.index }}, {{ step.timer_minutes | amount }} minutes">Start {{ step.timer_minutes | amount }} min timer</button>
+        <button aria-label="Start timer of step {{ step.number }}, {{ step.timer_minutes | amount }} minutes">Start {{ step.timer_minutes | amount }} min timer</button>
         {% endif %}
       </form>
       {%- endif -%}
@@ -69,7 +132,7 @@
 </section>
 {% endif %}
 <div class="actions">
-  <a class="button primary" href="{{ base }}/recipes/{{ recipe.id }}/cook{% if scaled %}?servings={{ recipe.servings | number }}{% endif %}">I cooked this</a>
+  <a class="button primary" href="{{ base }}/recipes/{{ recipe.id }}/cook{{ query }}">I cooked this</a>
 </div>
 {% if recipe.source %}
 <p>Source:

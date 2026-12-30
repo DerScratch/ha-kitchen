@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
@@ -24,7 +25,7 @@ from .catalog import Item
 from .database import Database
 from .discovery import announce
 from .errors import KitchenError, NotFoundError
-from .recipes import Ingredient, Recipe, Step
+from .recipes import Choice, Ingredient, Recipe, Step
 from .units import (
     COMMON_UNITS,
     STANDARD_UNITS,
@@ -140,9 +141,21 @@ def recipe_from_form(form: FormData, recipe_id: int | None) -> Recipe:
         texts(form, "ingredient_unit"),
         texts(form, "ingredient_note"),
         texts(form, "ingredient_optional"),
+        texts(form, "ingredient_option"),
+        choices_of_ingredients(form),
         strict=True,
     )
-    steps = zip(texts(form, "step_text"), texts(form, "step_timer"), strict=True)
+    steps = zip(
+        texts(form, "step_text"), texts(form, "step_timer"), texts(form, "step_option"), strict=True
+    )
+    choices = zip(
+        texts(form, "choice_name"),
+        texts(form, "choice_pick"),
+        texts(form, "choice_optional"),
+        texts(form, "choice_amount"),
+        texts(form, "choice_unit"),
+        strict=True,
+    )
     return Recipe(
         id=recipe_id,
         title=text(form, "title"),
@@ -152,12 +165,35 @@ def recipe_from_form(form: FormData, recipe_id: int | None) -> Recipe:
         source=text(form, "source"),
         tags=text(form, "tags").split(","),
         ingredients=[
-            Ingredient(name, number(amount, name), unit, note, bool(optional))
-            for name, amount, unit, note, optional in ingredients
-            if name or amount or note
+            Ingredient(name, number(amount, name), unit, note, bool(optional), choice, option)
+            for name, amount, unit, note, optional, option, choice in ingredients
+            if name or amount or note or option
         ],
-        steps=[Step(step, number(timer, "Timer")) for step, timer in steps if step],
+        steps=[Step(step, number(timer, "Timer"), option) for step, timer, option in steps if step],
+        choices=[
+            # The total is hidden while only one can be picked.
+            Choice(
+                name, pick, bool(optional), number(amount, name) if pick == "any" else None, unit
+            )
+            for name, pick, optional, amount, unit in choices
+        ],
     )
+
+
+def choices_of_ingredients(form: FormData) -> list[str]:
+    """Return the choice of every ingredient. The fields of a choice come before its rows."""
+    choices = []
+    choice = ""
+    for name, value in form.multi_items():
+        if name == "choice_name":
+            choice = str(value).strip()
+        elif name == "ingredient_item":
+            choices.append(choice)
+    return choices
+
+
+def pick_field(position: int) -> str:
+    return f"pick-{position}"
 
 
 def create_app(database: Database, version: str) -> Starlette:
@@ -378,17 +414,84 @@ def create_app(database: Database, version: str) -> Starlette:
         servings = number(request.query_params.get("servings", ""), "Servings")
         return recipe if servings is None else recipes.scale(recipe, servings)
 
+    def read_picks(
+        db: Any, request: Request, recipe: Recipe
+    ) -> tuple[dict[str, list[str]], str | None]:
+        """Return what is picked in the address, and what is wrong with it."""
+        picks: dict[str, list[str]] = {}
+        error = None
+        for position, choice in enumerate(recipe.choices):
+            field = pick_field(position)
+            if field not in request.query_params:
+                continue
+            names = [name.strip() for name in request.query_params.getlist(field) if name.strip()]
+            known = []
+            for name in names:
+                if recipes.find_option(db, recipe, choice, name) is not None:
+                    known.append(name)
+                elif choice.pick == recipes.ANY:
+                    if catalog.find_item_id(db, name) is None:
+                        error = catalog.unknown_items_message(db, [name])
+                    else:
+                        known.append(name)
+            # Options can be gone after the recipe was edited.
+            if known or not names:
+                picks[choice.name] = known[:1] if choice.pick == recipes.ONE else known
+        return picks, error
+
+    def recipe_state(original: Recipe, recipe: Recipe, keep_servings: bool = True) -> list:
+        """Return the servings and picks as fields, to keep them from page to page."""
+        state = []
+        if keep_servings and recipe.servings != original.servings:
+            state.append(("servings", input_number(recipe.servings)))
+        for position, choice in enumerate(recipe.choices):
+            picked = list(recipes.options(recipe, choice)) or [""]
+            state += [(pick_field(position), name) for name in picked]
+        return state
+
+    def recipe_query(original: Recipe, recipe: Recipe, keep_servings: bool = True) -> str:
+        state = recipe_state(original, recipe, keep_servings)
+        return f"?{urlencode(state)}" if state else ""
+
+    def choice_rows(whole: Recipe, picked: Recipe) -> list[dict]:
+        """Return the choices with all their options, including other items that were added."""
+        rows = []
+        for position, choice in enumerate(whole.choices):
+            used = recipes.options(picked, choice)
+            rows.append(
+                {
+                    "choice": choice,
+                    "field": pick_field(position),
+                    "options": recipes.options(whole, choice) | used,
+                    "picked": used,
+                }
+            )
+        return rows
+
     def recipe_page(request: Request) -> Response:
         with database.connect() as db:
             original = recipes.get_recipe(db, request.path_params["recipe_id"])
-            recipe = scaled_recipe(request, original)
+            whole = scaled_recipe(request, original)
+            picks, error = read_picks(db, request, whole)
+            recipe = recipes.pick(db, whole, picks)
             needs = {need.item.id: need for need in recipes.needs(db, recipe)}
+            # What is not picked shows what there is of it.
+            others = {need.item.id: need for need in recipes.needs(db, whole)}
+            can_add = any(choice.pick == recipes.ANY for choice in recipe.choices)
+            items = catalog.items(db) if can_add else []
         return page(
             request,
             "recipe.html",
             recipe=recipe,
             original=original,
             needs=needs,
+            others=others,
+            choices=choice_rows(whole, recipe),
+            items=items,
+            error=error,
+            state=recipe_state(original, recipe),
+            query=recipe_query(original, recipe),
+            unscaled_query=recipe_query(original, recipe, keep_servings=False),
             timers=step_timers(recipe),
         )
 
@@ -402,9 +505,7 @@ def create_app(database: Database, version: str) -> Starlette:
             # The recipe must stay readable while Home Assistant restarts.
             print(error, flush=True)
             return {}
-        names = {
-            step: timers.timer_name(recipe.title, step) for step in range(1, len(recipe.steps) + 1)
-        }
+        names = {step.number: timers.timer_name(recipe.title, step.number) for step in recipe.steps}
         return {step: running[name] for step, name in names.items() if name in running}
 
     async def change_timer(request: Request) -> Response:
@@ -422,7 +523,9 @@ def create_app(database: Database, version: str) -> Starlette:
             user_id = request.headers.get("X-Remote-User-Id", "")
             await asyncio.to_thread(timers.start, name, minutes, user_id)
         servings = number(text(form, "servings"), "Servings")
-        query = f"?servings={input_number(servings)}" if servings else ""
+        state = [("servings", input_number(servings))] if servings else []
+        state += [(name, value) for name, value in form.multi_items() if name.startswith("pick-")]
+        query = f"?{urlencode(state)}" if state else ""
         return go(request, f"/recipes/{recipe_id}{query}")
 
     async def edit_recipe(request: Request) -> Response:
@@ -465,7 +568,11 @@ def create_app(database: Database, version: str) -> Starlette:
         """Add ingredients to the catalog with simple defaults."""
         rooms = [room["name"] for room in catalog.stockrooms(db)]
         room = "Pantry" if "Pantry" in rooms else rooms[0]
-        units = {catalog.name_key(line.item): line.unit for line in recipe.ingredients}
+        totals = {choice.name: choice.unit for choice in recipe.choices if choice.amount}
+        units = {
+            catalog.name_key(line.item): line.unit or totals.get(line.choice)
+            for line in recipe.ingredients
+        }
         for name in names:
             unit = units[catalog.name_key(name)] or "pcs"
             catalog.save_item(db, Item(name=name, stockroom=room, unit=unit))
@@ -477,11 +584,19 @@ def create_app(database: Database, version: str) -> Starlette:
 
     def cook_page(request: Request) -> Response:
         with database.connect() as db:
-            recipe = scaled_recipe(
-                request, recipes.get_recipe(db, request.path_params["recipe_id"])
-            )
+            original = recipes.get_recipe(db, request.path_params["recipe_id"])
+            whole = scaled_recipe(request, original)
+            recipe = recipes.pick(db, whole, read_picks(db, request, whole)[0])
             needs = recipes.needs(db, recipe)
-        return page(request, "cook.html", recipe=recipe, needs=needs, levels=stock.LEVELS)
+        return page(
+            request,
+            "cook.html",
+            recipe=recipe,
+            needs=needs,
+            levels=stock.LEVELS,
+            picked=list(dict.fromkeys(line.option for line in recipe.ingredients if line.option)),
+            query=recipe_query(original, recipe),
+        )
 
     async def cook(request: Request) -> Response:
         form = await request.form()

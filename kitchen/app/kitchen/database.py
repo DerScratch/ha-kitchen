@@ -107,6 +107,23 @@ MIGRATIONS: list[tuple[str, ...]] = [
         # The amount of an opened package is the part of it that is left.
         "ALTER TABLE stock ADD COLUMN opened INTEGER NOT NULL DEFAULT 0",
     ),
+    (
+        # The amount is a total that the picked options share.
+        """CREATE TABLE recipe_choice (
+            recipe_id INTEGER NOT NULL REFERENCES recipe ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            pick TEXT NOT NULL CHECK (pick IN ('one', 'any')),
+            optional INTEGER NOT NULL,
+            amount REAL,
+            unit TEXT,
+            PRIMARY KEY (recipe_id, position)
+        )""",
+        # The position of the choice, or NULL if the recipe always uses the ingredient.
+        "ALTER TABLE recipe_ingredient ADD COLUMN choice INTEGER",
+        "ALTER TABLE recipe_ingredient ADD COLUMN option TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE recipe_step ADD COLUMN option TEXT NOT NULL DEFAULT ''",
+    ),
 ]
 
 

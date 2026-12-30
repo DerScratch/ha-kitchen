@@ -1,4 +1,5 @@
 import re
+from urllib.parse import urlencode
 
 import pytest
 from starlette.testclient import TestClient
@@ -39,8 +40,10 @@ def recipe_form(**fields):
         "ingredient_unit": ["", ""],
         "ingredient_note": ["", ""],
         "ingredient_optional": ["", ""],
+        "ingredient_option": ["", ""],
         "step_text": ["Cook."],
         "step_timer": ["10"],
+        "step_option": [""],
     }
     return form | fields
 
@@ -218,3 +221,47 @@ def test_pieces_bought_by_weight(client, onion):
     client.post(f"/items/{onion}/stock", data=bought)
     page = client.get(f"/items/{onion}").text
     assert "8 pcs" in page and "1 pcs = 125 g" in page
+
+
+def test_choices_from_editing_to_cooking(client, database, onion):
+    with database.connect() as db:
+        size = [Conversion("pcs", 100, "g")]
+        for name in ("Rice", "Baguette", "Carrot", "Leek"):
+            item = Item(name, "Pantry", conversions=size)
+            stock.add(db, catalog.get_item(db, save_item(db, item)), 9)
+
+    def ingredient(item, amount=""):
+        row = {"item": item, "amount": amount, "unit": "", "note": "", "optional": "", "option": ""}
+        return [(f"ingredient_{name}", value) for name, value in row.items()]
+
+    def choice(name, pick, amount, unit):
+        row = {"name": name, "pick": pick, "optional": "", "amount": amount, "unit": unit}
+        return [(f"choice_{key}", value) for key, value in row.items()]
+
+    fields = [("title", "Fried rice"), ("servings", "2"), *ingredient("Onion", "1")]
+    fields += choice("Side", "one", "600", "g")  # Left over from picking any.
+    fields += [*ingredient("Rice", "1"), *ingredient("Baguette", "2")]
+    fields += choice("Vegetables", "any", "600", "g")
+    fields += [*ingredient("Carrot"), *ingredient("Leek")]
+    fields += [("step_text", "Cook the rice."), ("step_timer", "10"), ("step_option", "rice")]
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    created = client.post("/recipes/new", content=urlencode(fields), headers=form)
+    assert created.status_code == 303
+
+    page = client.get("/recipes/1").text
+    assert re.findall(r'value="(\w+)" data-submit checked', page) == ["Rice", "Carrot", "Leek"]
+    assert "Cook the rice." in page
+    picks = "pick-0=Baguette&pick-1=Leek&pick-1=onion"
+    page = client.get(f"/recipes/1?servings=4&{picks}").text
+    assert re.findall(r'value="(\w+)" data-submit checked', page) == ["Baguette", "Leek", "Onion"]
+    assert "Cook the rice." not in page
+    assert "/recipes/1/cook?servings=4&amp;pick-0=Baguette&amp;pick-1=Leek" in page
+
+    page = client.get(f"/recipes/1/cook?servings=4&{picks}").text
+    assert "with Baguette, Leek, Onion" in page and "Carrot" not in page
+    assert client.get("/recipes/1/edit").text.count('name="choice_name"') == 3  # One is a template.
+
+    page = client.get("/recipes/1?pick-0=Gone&pick-1=Saffron").text
+    assert "Not in the item catalog: Saffron" in page
+    assert 'value="Rice" data-submit checked' in page
+    assert "Pick at least one." in client.get("/recipes/1?pick-1=").text

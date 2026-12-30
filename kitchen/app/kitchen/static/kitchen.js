@@ -66,10 +66,10 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
   if (button.matches("[data-add]")) {
-    const section = button.closest("section");
-    const row = section.querySelector("template").content.cloneNode(true);
-    section.querySelector("[data-rows]").append(row);
-    section.querySelector("[data-rows]").lastElementChild.querySelector("input, textarea").focus();
+    const template = button.previousElementSibling;
+    const rows = template.previousElementSibling;
+    rows.append(template.content.cloneNode(true));
+    rows.lastElementChild.querySelector("input, textarea").focus();
   } else if (button.matches("[data-tag]")) {
     const input = button.form.elements.tags;
     const tags = input.value.split(",").map((tag) => tag.trim()).filter(Boolean);
@@ -78,7 +78,7 @@ document.addEventListener("click", (event) => {
     input.value = others.join(", ");
     showTags();
   } else if (button.matches("[data-remove]")) {
-    button.closest(".row").remove();
+    button.closest(button.dataset.remove || ".row").remove();
   } else if (button.dataset.confirm && button.textContent !== button.dataset.confirm) {
     // The first press only asks. Browser dialogs may be blocked inside Home Assistant.
     event.preventDefault();
@@ -86,10 +86,49 @@ document.addEventListener("click", (event) => {
   }
 });
 
+// Offer the options of the choices for the steps.
+document.addEventListener("focusin", (event) => {
+  if (event.target.name !== "step_option") return;
+  const names = [...document.querySelectorAll(".choice .ingredient")].map(
+    (row) =>
+      row.querySelector("[name=ingredient_option]").value.trim() ||
+      row.querySelector("[name=ingredient_item]").value.trim(),
+  );
+  const options = [...new Set(names.filter(Boolean))].map((name) => new Option("", name));
+  document.getElementById("options").replaceChildren(...options);
+});
+
+// Show a recipe with other servings or picks, without losing the scroll position.
+let lastPicks;
+
+async function showPicks(form) {
+  const url = `${form.getAttribute("action")}?${new URLSearchParams(new FormData(form))}`;
+  const { name, value } = document.activeElement;
+  lastPicks = url;
+  try {
+    const response = await fetch(url);
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (lastPicks !== url) return; // Something else was picked in the meantime.
+    document.querySelector("main").replaceWith(page.querySelector("main"));
+  } catch {
+    location.assign(url);
+    return;
+  }
+  history.replaceState(null, "", url);
+  countDown();
+  const fields = [...document.querySelectorAll("main input")];
+  fields.find((field) => field.name === name && field.value === value)?.focus();
+}
+
 // Save quick changes without reloading, so the scroll position and search stay.
 document.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (form.method !== "post") return;
+  if (form.method !== "post") {
+    if (!("inline" in form.dataset)) return;
+    event.preventDefault();
+    showPicks(form);
+    return;
+  }
   if (form.dataset.sending) {
     event.preventDefault(); // A double tap must not save twice.
     return;

@@ -133,3 +133,33 @@ def test_opened_packages_and_counted_pieces(call):
     assert call("get_stock")["stock"][1]["in_stock"] == "1 pack + 80 g open"
     onion = call("find_items", names=["Onion"])["items"][0]
     assert onion["conversions"][0]["amount"] == 100
+
+
+def test_recipe_with_choices(call):
+    pasta = {"name": "Pasta", "stockroom": "Pantry", "tracking": "measured", "unit": "g"}
+    call("create_items", items=[*ITEMS, pasta])
+    recipe = {
+        "title": "Ragout",
+        "servings": 2,
+        "choices": [{"name": "Side", "pick": "one"}],
+        "ingredients": [
+            {"item": "Pasta", "amount": 200, "unit": "g", "choice": "Side"},
+            {"item": "Rice", "choice": "Side"},
+        ],
+        "steps": [{"text": "Cook the rice.", "option": "Rice"}],
+    }
+    saved = call("create_recipe", recipe=recipe)
+    assert saved["ingredients"][1]["option"] == saved["steps"][0]["option"] == "Rice"
+    # What get_recipe returns can be sent back.
+    changes = {name: saved[name] for name in ("choices", "ingredients", "steps")}
+    assert call("update_recipe", recipe_id=1, changes=changes) == saved
+
+    call("change_stock", changes=[{"item": "Rice", "action": "set", "level": "plenty"}])
+    checked = call("check_recipe", recipe_id=1)
+    assert checked["choices"][0]["picked"] == ["Rice"]
+    assert checked["choices"][0]["not_picked"] == [
+        {"option": "Pasta", "in_stock": {"Pasta": "0 g"}}
+    ]
+    checked = call("check_recipe", recipe_id=1, picks=["pasta"], servings=4)
+    assert [(line["item"], line["uses"]) for line in checked["items"]] == [("Pasta", 400)]
+    assert "not an option" in call("check_recipe", recipe_id=1, picks=["Onion"])

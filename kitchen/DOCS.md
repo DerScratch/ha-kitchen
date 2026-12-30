@@ -59,6 +59,26 @@ own are grouped by the first of them, and items without tags are under **Other**
 cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
 and nothing changes until you confirm.
 
+## Recipes with choices
+
+For variations, add a choice when you edit a recipe:
+
+- **Pick one**, such as rice or baguette as a side. Each option has its own amount. If an option
+  needs several ingredients, give them the same option name.
+- **Pick any number**, such as the vegetables in fried rice. Enter the total, such as 600 g, and
+  the ones you pick share it evenly. Without a total, each has its own amount.
+
+An optional choice can also be left out. If a step is only for one option, such as cooking the
+rice, enter the option in that step.
+
+In the recipe, Kitchen picks what you have enough of. If only one can be picked, that is what
+expires soonest. Tap to change it. Under **Something else**, you can add any item of the catalog
+for this time. **I cooked this** proposes only what you picked. Steps keep their numbers, so one
+that is not needed leaves a gap.
+
+Vegetables counted in pieces need a conversion such as 1 pcs = 80 g to share a total in grams.
+Otherwise Kitchen asks you to check.
+
 ## Timers
 
 A recipe step with a time has a button that starts a timer. It is the same kind of timer that
