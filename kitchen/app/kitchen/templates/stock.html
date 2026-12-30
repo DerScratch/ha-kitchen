@@ -13,8 +13,8 @@
 </header>
 {% if groups %}
 <div class="views" role="group" aria-label="Group stock by">
-  <a href="{{ base }}/"{% if not by_category %} aria-current="true"{% endif %}>By place</a>
-  <a href="{{ base }}/?view=category"{% if by_category %} aria-current="true"{% endif %}>By category</a>
+  <a href="{{ base }}/"{% if by_category %} aria-current="true"{% endif %}>By category</a>
+  <a href="{{ base }}/?view=place"{% if not by_category %} aria-current="true"{% endif %}>By place</a>
 </div>
 {% endif %}
 {% if attention %}
@@ -55,7 +55,7 @@
       <form method="post" action="{{ base }}/stock/quick" class="quick" data-inline>
         <input type="hidden" name="item" value="{{ item.id }}">
         <input type="hidden" name="stockroom" value="{{ row.stockroom }}">
-        {% if by_category %}<input type="hidden" name="view" value="category">{% endif %}
+        {% if not by_category %}<input type="hidden" name="view" value="place">{% endif %}
         {% if item.tracking == "estimate" %}
         {% for level in ["plenty", "low", "empty"] %}
         {{ action(row, level, level, item.name ~ ": " ~ level, row.level == level) }}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "macros.html" as ui %}
 {% set section = "settings" %}
 {% block title %}Settings{% endblock %}
 {% block main %}
@@ -16,6 +17,21 @@
     <input name="name" maxlength="100" aria-label="New stockroom" placeholder="New stockroom" required>
     <button>Add</button>
   </form>
+</section>
+<section>
+  <h2>Shopping list</h2>
+  {{ ui.error_box(error) }}
+  {% if lists %}
+  <p>What your planned meals lack goes on this list in Home Assistant.</p>
+  <form method="post" action="{{ base }}/settings/shopping-list" data-inline>
+    <select name="list" aria-label="Shopping list in Home Assistant" data-submit>
+      {% if not chosen %}<option value="">Choose your shopping list</option>{% endif %}
+      {% for entity_id, name in lists.items() %}<option value="{{ entity_id }}"{% if entity_id == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
+    </select>
+  </form>
+  {% elif not error %}
+  <p class="muted">Kitchen found no to-do list for shopping in Home Assistant. Add the Local to-do integration there.</p>
+  {% endif %}
 </section>
 <section>
   <h2>Versions that have run here</h2>

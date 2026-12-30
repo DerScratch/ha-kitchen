@@ -190,7 +190,7 @@ def require_list(database: Database) -> tuple[str, str]:
     lists = todo_lists()
     entity_id = chosen_list(database, lists)
     if entity_id is None:
-        raise KitchenError("Choose the shopping list on the page Plan > Shopping list first.")
+        raise KitchenError("Choose the shopping list in the settings of Kitchen first.")
     return entity_id, lists[entity_id]
 
 

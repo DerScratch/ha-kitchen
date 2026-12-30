@@ -132,7 +132,7 @@ def test_stock_page_groups_by_category(client, database):
     def headings(path):
         return re.findall(r"<h2>(.*?)</h2>", client.get(path).text)
 
-    assert headings("/?view=category") == []
+    assert headings("/") == []
     with database.connect() as db:
         for name, tags in [
             ("Soap", []),
@@ -144,19 +144,19 @@ def test_stock_page_groups_by_category(client, database):
             item = Item(name, "Pantry", tags=tags)
             stock.add(db, catalog.get_item(db, save_item(db, item)), 2)
     groups = ["Use soon", "Cheese", "Pasta", "Oil &amp; vinegar", "Party", "Other"]
-    assert headings("/?view=category") == groups
-    assert "Nothing expires in the next 3 days" in client.get("/?view=category").text
-    assert headings("/") == ["Pantry"]
+    assert headings("/") == groups
+    assert "Nothing expires in the next 3 days" in client.get("/").text
+    assert headings("/?view=place") == ["Pantry"]
 
     with database.connect() as db:
         stock.add(db, catalog.item_by_name(db, "Penne"), 1, expires_on="2020-01-01")
-    assert "Expired 1 Jan 2020" in client.get("/?view=category").text
+    assert "Expired 1 Jan 2020" in client.get("/").text
 
     # A quick change must not switch back to the other view.
     row = {"item": 1, "stockroom": "Pantry", "action": "use"}
     assert client.post("/stock/quick", data=row).headers["location"] == "/"
-    changed = client.post("/stock/quick", data={**row, "view": "category"})
-    assert changed.headers["location"] == "/?view=category"
+    changed = client.post("/stock/quick", data={**row, "view": "place"})
+    assert changed.headers["location"] == "/?view=place"
 
 
 def test_missing_things_are_not_found(client):

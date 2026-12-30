@@ -36,7 +36,7 @@
     </ul>
   </section>
   {% if chosen %}
-  <div class="actions"><button class="primary">Put on {{ lists[chosen] }}</button></div>
+  <div class="actions"><button class="primary">Put on {{ list_name }}</button></div>
   {% endif %}
 </form>
 {% endif %}
@@ -50,17 +50,7 @@
   </ul>
 </section>
 {% endif %}
-{% if lists %}
-<section>
-  <h2>List in Home Assistant</h2>
-  <form method="post" action="{{ base }}/shopping/list">
-    <select name="list" aria-label="List in Home Assistant" data-submit>
-      {% if not chosen %}<option value="">Choose your shopping list</option>{% endif %}
-      {% for entity_id, name in lists.items() %}<option value="{{ entity_id }}"{% if entity_id == chosen %} selected{% endif %}>{{ name }}</option>{% endfor %}
-    </select>
-  </form>
-</section>
-{% elif not error %}
-<p class="muted">Kitchen found no to-do list for shopping in Home Assistant. Add the Local to-do integration there.</p>
+{% if purchases and not chosen and not error %}
+<p class="muted">To put this on your shopping list in Home Assistant, choose the list in the <a href="{{ base }}/settings">settings</a>.</p>
 {% endif %}
 {% endblock %}
