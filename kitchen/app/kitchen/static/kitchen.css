@@ -122,6 +122,24 @@ input.number { width: 5.5rem; text-align: right; }
 li select { width: auto; }
 .search { margin-top: .5rem; background: var(--card); }
 
+.views { display: flex; gap: .25rem; margin: .25rem 0 .75rem; }
+.views a {
+  flex: 1;
+  padding: .5rem .875rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+.views a[aria-current] { border-color: var(--accent); background: var(--card); color: var(--accent); }
+.place { font-size: .875rem; }
+
+.tags { display: flex; flex-wrap: wrap; gap: .375rem; }
+.tags button { min-height: 2.25rem; padding: 0 .75rem; color: var(--muted); font-size: .875rem; font-weight: 400; }
+.tags [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
 .quick { display: flex; gap: .25rem; }
 .quick button { min-width: 2.75rem; padding: 0 .75rem; font-size: .875rem; }
 .quick [aria-pressed="false"] { color: var(--muted); font-weight: 400; }
@@ -191,8 +209,8 @@ code { overflow-wrap: anywhere; }
 }
 [data-material-you] section ::placeholder { color: var(--muted); opacity: .75; }
 [data-material-you] .attention { border-color: var(--warn-page); }
-[data-material-you] :is(button, .button, nav a) { border-radius: 1.5rem; }
-[data-material-you] :is(nav a[aria-current], .quick [aria-pressed="true"]) {
+[data-material-you] :is(button, .button, nav a, .views a) { border-radius: 1.5rem; }
+[data-material-you] :is(nav a[aria-current], .views a[aria-current], .quick [aria-pressed="true"], .tags [aria-pressed="true"]) {
   border-color: transparent;
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);

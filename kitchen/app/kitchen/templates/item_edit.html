@@ -21,6 +21,9 @@
     <label class="wide">Name<input name="name" value="{{ item.name if item }}" maxlength="100" required></label>
     <label class="wide">Other names<input name="aliases" value="{{ item.aliases | join(', ') if item }}" placeholder="Separate with commas"></label>
     <label class="wide">Tags<input name="tags" value="{{ item.tags | join(', ') if item }}" placeholder="vegetable, meat, dairy" autocapitalize="none"></label>
+    <div class="wide tags" role="group" aria-label="Suggested tags">
+      {% for tag in tags %}<button type="button" data-tag="{{ tag }}">{{ tag }}</button>{% endfor %}
+    </div>
     <label>Stockroom<select name="stockroom">{{ ui.options(rooms, item.stockroom if item else "Pantry") }}</select></label>
     <label>Tracking
       <select name="tracking" data-tracking-select>

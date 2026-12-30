@@ -3,7 +3,17 @@
 from datetime import date, timedelta
 from sqlite3 import Connection
 
-from .catalog import ESTIMATE, STAPLE, Item, get_item, items, stockroom_id
+from .catalog import (
+    CATEGORIES,
+    ESTIMATE,
+    NO_CATEGORY,
+    STAPLE,
+    Item,
+    category,
+    get_item,
+    items,
+    stockroom_id,
+)
 from .errors import KitchenError, NotFoundError
 from .units import check_amount, conversion_factor, format_amount
 
@@ -115,6 +125,17 @@ def overview(db: Connection, today: date | None = None) -> list[dict]:
             item.tracking == STAPLE and totals.get(item.id, 0) < item.min_amount
         )
     return sorted(rows.values(), key=lambda row: row["item"].name.casefold())
+
+
+def by_category(rows: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Group rows of the overview: known categories first, then other tags, then the rest."""
+    groups: dict[str, list[dict]] = {name: [] for name in CATEGORIES.values()}
+    others: dict[str, list[dict]] = {}
+    for row in rows:
+        name = category(row["item"])
+        (groups if name in groups else others).setdefault(name, []).append(row)
+    last = others.pop(NO_CATEGORY, [])
+    return [*groups.items(), *sorted(others.items()), (NO_CATEGORY, last)]
 
 
 def add(

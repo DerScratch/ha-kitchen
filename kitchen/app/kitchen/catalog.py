@@ -13,6 +13,37 @@ MEASURED = "measured"
 ESTIMATE = "estimate"
 TRACKING_MODES = (STAPLE, MEASURED, ESTIMATE)
 
+# The Stock page groups items by these tags, in this order. An item with several of them is
+# in the first group.
+CATEGORIES = {
+    "vegetable": "Vegetables",
+    "fruit": "Fruit",
+    "meat": "Meat",
+    "fish": "Fish",
+    "egg": "Eggs",
+    "cheese": "Cheese",
+    "dairy": "Dairy",
+    "bread": "Bread & wraps",
+    "pasta": "Pasta",
+    "rice": "Rice",
+    "grain": "Grains",
+    "legume": "Beans & lentils",
+    "canned": "Cans & jars",
+    "ready meal": "Ready meals",
+    "breakfast": "Breakfast",
+    "spread": "Spreads & syrups",
+    "baking": "Baking",
+    "oil": "Oil & vinegar",
+    "vinegar": "Oil & vinegar",
+    "sauce": "Sauces",
+    "spice": "Spices & seasoning",
+    "snack": "Snacks & sweets",
+    "drink": "Drinks",
+    "alcohol": "Wine, beer & spirits",
+    "pet food": "Pet food",
+}
+NO_CATEGORY = "Other"
+
 MAX_NAME_LENGTH = 100
 
 
@@ -48,6 +79,14 @@ def name_key(name: str) -> str:
 
 def clean_tags(tags: Iterable[str]) -> list[str]:
     return sorted({clean_name(tag, "A tag").lower() for tag in tags if tag.strip()})
+
+
+def category(item: Item) -> str:
+    """Return the group of the item on the Stock page."""
+    for tag, name in CATEGORIES.items():
+        if tag in item.tags:
+            return name
+    return item.tags[0].capitalize() if item.tags else NO_CATEGORY
 
 
 # Stockrooms

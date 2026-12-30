@@ -34,6 +34,8 @@ already uses. How an item is tracked:
   a unit such as carton or bottle. Opening one takes it out of stock.
 - measured: an exact amount, like 10 pcs of onions or 500 g of minced meat.
 - estimate: only plenty, low or empty, for things nobody wants to count.
+Give every item one of these tags, which group the stock: {", ".join(catalog.CATEGORIES)}.
+Add other tags only if none of these fits.
 Turn on track_expiry only for things that spoil, mainly meat and dairy.
 
 Units: {", ".join(STANDARD_UNITS)}, or any singular word such as pcs, can, clove or
@@ -70,7 +72,7 @@ class ItemInput(Input):
     stockroom: Annotated[str, Field(description="Where it is normally kept, from kitchen_setup")]
     tracking: Tracking
     unit: Annotated[str, Field(description="Unit in which stock is counted. For staples: package")]
-    tags: Annotated[list[str], Field(description="Such as vegetable, meat, dairy")] = []
+    tags: Annotated[list[str], Field(description="One from the guide, such as meat")] = []
     aliases: Annotated[
         list[str], Field(description="Other names for it, for example in another language")
     ] = []

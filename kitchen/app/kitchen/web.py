@@ -161,14 +161,24 @@ def create_app(database: Database, version: str) -> Starlette:
 
     # Stock
 
+    def stock_path(view: str) -> str:
+        return "/?view=category" if view == "category" else "/"
+
     def stock_page(request: Request) -> Response:
+        by_category = request.query_params.get("view") == "category"
         with database.connect() as db:
             rows = [row for row in stock.overview(db) if row["in_stock"]]
             rooms = [room["name"] for room in catalog.stockrooms(db)]
+        if by_category:
+            groups = stock.by_category(rows)
+        else:
+            groups = [(room, [row for row in rows if row["stockroom"] == room]) for room in rooms]
         return page(
             request,
             "stock.html",
-            rooms=[(room, [row for row in rows if row["stockroom"] == room]) for room in rooms],
+            by_category=by_category,
+            groups=[(name, found) for name, found in groups if found],
+            warning_days=stock.EXPIRY_WARNING.days,
             attention=[row for row in rows if row["expires_soon"]],
         )
 
@@ -184,7 +194,7 @@ def create_app(database: Database, version: str) -> Starlette:
                     stock.use(db, item, 1, stockroom=room)
                 case level:
                     stock.set_level(db, item, level, room)
-        return go(request, "/")
+        return go(request, stock_path(text(form, "view")))
 
     def count_page(request: Request) -> Response:
         with database.connect() as db:
@@ -309,7 +319,14 @@ def create_app(database: Database, version: str) -> Starlette:
                 error=error,
                 rooms=[room["name"] for room in catalog.stockrooms(db)],
                 units=COMMON_UNITS,
-                tags=sorted({tag for other in catalog.items(db) for tag in other.tags}),
+                tags=list(
+                    dict.fromkeys(
+                        [
+                            *catalog.CATEGORIES,
+                            *sorted({tag for other in catalog.items(db) for tag in other.tags}),
+                        ]
+                    )
+                ),
             )
 
     def delete_item(request: Request) -> Response:

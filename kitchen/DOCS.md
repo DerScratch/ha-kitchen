@@ -27,6 +27,12 @@ than the item, add a conversion to the item, such as 1 carton = 1000 ml or 1 pcs
 The page shows only what is in stock. When something has run out, add it again on the page
 of the item or with **Count stock**.
 
+**By place** groups the items by stockroom. **By category** groups them by their tags, such as
+vegetables, pasta or rice, with everything that expires soon at the top. The groups come from
+the tags that are suggested when you edit an item. An item with several of these tags is in the
+first group that fits, so cheese is not listed again under dairy. Items with only tags of your
+own are grouped by the first of them, and items without tags are under **Other**.
+
 **Count stock** lists every item by stockroom, for a quick check once a week. After
 cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
 and nothing changes until you confirm.
