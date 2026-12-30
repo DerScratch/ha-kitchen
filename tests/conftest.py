@@ -1,3 +1,7 @@
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+
 import pytest
 
 from kitchen.catalog import Item, item_by_name, save_item
@@ -31,3 +35,79 @@ def db(database):
 @pytest.fixture
 def item(db):
     return lambda name: item_by_name(db, name)
+
+
+class HomeAssistant:
+    """Answers the few requests that timers need, as Home Assistant does."""
+
+    def __init__(self):
+        self.phones = {"fabian": "phone-1"}
+        self.timers = {}
+        self.error = None
+        self.lists = {"todo.einkaufsliste": "Einkaufsliste"}
+        self.entries = []
+
+    def answer(self, path, data):
+        if path.startswith("/core/api/services/todo/"):
+            return self.change_list(path.removeprefix("/core/api/services/todo/"), data)
+        if path == "/core/api/template" and "states.todo" in data["template"]:
+            return json.dumps(list(self.lists.items()))
+        if path == "/core/api/template":
+            return self.phones.get(data["variables"]["user_id"], "")
+        assert path == "/core/api/intent/handle"
+        response = {"response_type": "action_done", "speech": {}}
+        if self.error:
+            speech = {"plain": {"speech": self.error}}
+            return json.dumps({"response_type": "error", "speech": speech})
+        slots = data["data"]
+        match data["name"]:
+            case "HassTimerStatus":
+                response["speech_slots"] = {"timers": list(self.timers.values())}
+            case "HassStartTimer":
+                self.timers[slots["name"]] = {
+                    "name": slots["name"],
+                    "device_id": data["device_id"],
+                    "total_seconds_left": slots["seconds"],
+                    "is_active": True,
+                }
+            case "HassCancelTimer":
+                del self.timers[slots["name"]]
+        return json.dumps(response)
+
+    def change_list(self, service, data):
+        match service:
+            case "get_items?return_response":
+                assert data["status"] == ["needs_action"]
+                items = {data["entity_id"]: {"items": self.entries}}
+                return json.dumps({"changed_states": [], "service_response": items})
+            case "add_item":
+                entry = {"uid": f"uid-{len(self.entries)}", "summary": data["item"]}
+                self.entries.append({**entry, "description": data.get("description")})
+            case "update_item":
+                entry = next(entry for entry in self.entries if entry["uid"] == data["item"])
+                entry["description"] = data["description"]
+        return "[]"
+
+
+@pytest.fixture
+def home_assistant(monkeypatch):
+    home_assistant = HomeAssistant()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = "" if self.path == "/discovery" else home_assistant.answer(self.path, data)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("SUPERVISOR_URL", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor")
+    yield home_assistant
+    server.shutdown()
+    server.server_close()

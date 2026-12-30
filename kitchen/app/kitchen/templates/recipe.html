@@ -34,9 +34,19 @@
 </p>
 
 {{ ui.error_box(error) }}
+{% if meal %}
+<form method="post" action="{{ base }}/plan/{{ meal.id }}" class="planned">
+  <span class="grow">On your <a href="{{ base }}/plan">plan</a> with {{ meal.recipe.servings | amount }} servings</span>
+  {% if changed %}
+  {% for name, value in state if name != "meal" %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <button>Save to plan</button>
+  {% endif %}
+</form>
+{% endif %}
 <section>
   <h2>Ingredients</h2>
   <form action="{{ base }}/recipes/{{ recipe.id }}" data-inline>
+    {% if meal %}<input type="hidden" name="meal" value="{{ meal.id }}">{% endif %}
     <div class="servings">
       <label>Servings <input class="number" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal"></label>
       <button>Scale</button>
@@ -133,6 +143,13 @@
 {% endif %}
 <div class="actions">
   <a class="button primary" href="{{ base }}/recipes/{{ recipe.id }}/cook{{ query }}">I cooked this</a>
+  {% if not meal %}
+  <form method="post" action="{{ base }}/plan">
+    <input type="hidden" name="recipe" value="{{ recipe.id }}">
+    {% for name, value in state %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <button>Add to plan</button>
+  </form>
+  {% endif %}
 </div>
 {% if recipe.source %}
 <p>Source:

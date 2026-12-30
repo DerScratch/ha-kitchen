@@ -102,6 +102,12 @@ class Need:
     # In the item's unit. None if the recipe has no amount or it can't be converted.
     amount: float | None = None
     optional: bool = False
+    # How much of the amount there is not, in the item's unit
+    short: float = 0
+
+
+# How much of each item is meant for other meals, in the item's unit
+type Reserved = dict[int, float]
 
 
 def recipe_list(db: Connection) -> list[dict]:
@@ -396,7 +402,36 @@ def picks_by_choice(db: Connection, recipe: Recipe, names: list[str]) -> dict[st
     return picks
 
 
-def pick(db: Connection, recipe: Recipe, picks: dict[str, list[str]] | None = None) -> Recipe:
+def known_picks(
+    db: Connection, recipe: Recipe, picks: dict[str, list[str]]
+) -> tuple[dict[str, list[str]], list[str]]:
+    """Leave out picks that are gone, for example after the recipe was edited.
+
+    Also returns the names that are not in the catalog.
+    """
+    known: dict[str, list[str]] = {}
+    unknown = []
+    for choice in recipe.choices:
+        if choice.name not in picks:
+            continue
+        names = picks[choice.name]
+        found = []
+        for name in names:
+            if find_option(db, recipe, choice, name) is not None:
+                found.append(name)
+            elif choice.pick == ANY:
+                (unknown if find_item_id(db, name) is None else found).append(name)
+        if found or not names:
+            known[choice.name] = found[:1] if choice.pick == ONE else found
+    return known, unknown
+
+
+def pick(
+    db: Connection,
+    recipe: Recipe,
+    picks: dict[str, list[str]] | None = None,
+    reserved: Reserved | None = None,
+) -> Recipe:
     """Return the recipe with only the picked options, and the steps for them.
 
     Where several can be picked, any other item of the catalog is possible too. For choices
@@ -409,7 +444,7 @@ def pick(db: Connection, recipe: Recipe, picks: dict[str, list[str]] | None = No
     for choice in recipe.choices:
         found = options(recipe, choice)
         if choice.name not in picks:
-            names = _suggest(db, all_items, choice, found)
+            names = _suggest(db, all_items, choice, found, reserved or {})
         else:
             names = []
             for name in picks[choice.name]:
@@ -444,7 +479,11 @@ def _share_total(choice: Choice, lines: list[Ingredient], count: int) -> list[In
 
 
 def _suggest(
-    db: Connection, all_items: dict[int, Item], choice: Choice, found: dict[str, list[Ingredient]]
+    db: Connection,
+    all_items: dict[int, Item],
+    choice: Choice,
+    found: dict[str, list[Ingredient]],
+    reserved: Reserved,
 ) -> list[str]:
     """Pick what is in stock. Of several that fit, one that expires soon goes first."""
     if choice.optional:
@@ -453,7 +492,8 @@ def _suggest(
     def rank(name: str, count: int = 1) -> int:
         lines = _share_total(choice, found[name], count)
         return max(
-            (ENOUGH, CHECK, MISSING).index(need.status) for need in _needs(db, all_items, lines)
+            (ENOUGH, CHECK, MISSING).index(need.status)
+            for need in _needs(db, all_items, lines, reserved)
         )
 
     def expires_on(name: str) -> str:
@@ -468,9 +508,13 @@ def _suggest(
     if choice.pick == ONE:
         return [min(found, key=lambda name: (rank(name), expires_on(name)))]
 
-    in_stock = [
-        name for name in found if all(stock.available(db, line.item_id) for line in found[name])
-    ]
+    def available(item_id: int) -> bool:
+        if not stock.available(db, item_id):
+            return False
+        planned = reserved.get(item_id, 0)
+        return not planned or stock.total(db, item_id) - planned >= stock.SMALLEST_AMOUNT
+
+    in_stock = [name for name in found if all(available(line.item_id) for line in found[name])]
     # Use as many as possible that each cover their share of the total.
     for count in range(len(in_stock), 0, -1):
         enough = [name for name in in_stock if rank(name, count) < 2]
@@ -479,23 +523,32 @@ def _suggest(
     return in_stock or [next(iter(found))]
 
 
-def needs(db: Connection, recipe: Recipe) -> list[Need]:
+def needs(db: Connection, recipe: Recipe, reserved: Reserved | None = None) -> list[Need]:
     """Compare a recipe with the stock, one entry per item. Pick from its choices first."""
-    return _needs(db, {item.id: item for item in items(db)}, recipe.ingredients)
+    return _needs(db, {item.id: item for item in items(db)}, recipe.ingredients, reserved or {})
 
 
-def _needs(db: Connection, all_items: dict[int, Item], lines: list[Ingredient]) -> list[Need]:
+def _needs(
+    db: Connection, all_items: dict[int, Item], lines: list[Ingredient], reserved: Reserved
+) -> list[Need]:
     by_item: dict[int, list[Ingredient]] = {}
     for line in lines:
         by_item.setdefault(line.item_id, []).append(line)
-    return [_need(db, all_items[item_id], group) for item_id, group in by_item.items()]
+    return [
+        _need(db, all_items[item_id], group, reserved.get(item_id, 0))
+        for item_id, group in by_item.items()
+    ]
 
 
 def use_amount(need: Need) -> tuple[float | None, str]:
     """Return what cooking uses, for packages in g or ml if their size is known."""
-    if need.item.has_opened and (size := stock.package_size(need.item)):
-        return need.amount and need.amount * size[0], size[1]
-    return need.amount, need.item.unit
+    return _in_use_unit(need.item, need.amount)
+
+
+def _in_use_unit(item: Item, amount: float | None) -> tuple[float | None, str]:
+    if item.has_opened and (size := stock.package_size(item)):
+        return amount and amount * size[0], size[1]
+    return amount, item.unit
 
 
 def other_unit(item: Item, line: Ingredient) -> str:
@@ -513,7 +566,7 @@ def other_unit(item: Item, line: Ingredient) -> str:
     return f"about {format_amount(line.amount * factor)} g" if factor else ""
 
 
-def _need(db: Connection, item: Item, lines: list[Ingredient]) -> Need:
+def _need(db: Connection, item: Item, lines: list[Ingredient], reserved: float) -> Need:
     optional = all(line.optional for line in lines)
     if item.tracking == ESTIMATE:
         level = stock.level(db, item.id)
@@ -522,6 +575,10 @@ def _need(db: Connection, item: Item, lines: list[Ingredient]) -> Need:
 
     in_stock = stock.total(db, item.id)
     text = stock.summary(db, item)
+    if reserved and in_stock:
+        in_stock = max(0, in_stock - reserved)
+        planned, unit = _in_use_unit(item, reserved)
+        text += f", {format_amount(planned)} {unit} planned"
     if item.has_opened:
         return _package_need(item, lines, in_stock, text, optional)
     if item.tracking == STAPLE:
@@ -548,7 +605,8 @@ def _need(db: Connection, item: Item, lines: list[Ingredient]) -> Need:
         status = ENOUGH
     elif average and in_stock > 0 and in_stock >= amount * CLOSE_CALL:
         status, reason = CHECK, "Just short, but weights are averages. It may be enough."
-    return Need(item, status, text, reason, amount=amount or None, optional=optional)
+    short = max(0, amount - in_stock)
+    return Need(item, status, text, reason, amount or None, optional, short)
 
 
 def _package_need(
@@ -566,4 +624,5 @@ def _package_need(
             return Need(item, status, text, reason, optional=optional)
         amount += line.amount * factor
     enough = in_stock > 0 and in_stock - amount > -stock.SMALLEST_AMOUNT
-    return Need(item, ENOUGH if enough else MISSING, text, amount=amount or None, optional=optional)
+    status = ENOUGH if enough else MISSING
+    return Need(item, status, text, "", amount or None, optional, max(0, amount - in_stock))

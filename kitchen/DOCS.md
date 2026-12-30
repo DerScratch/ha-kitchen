@@ -1,7 +1,7 @@
 # Kitchen
 
-A catalog of your groceries, what you have in stock, and your recipes. Meal planning and
-shopping follow in later versions.
+A catalog of your groceries, what you have in stock, your recipes, and the meals you plan to
+cook.
 
 Open **Kitchen** from the app page, or turn on **Show in sidebar** there. There is
 nothing to configure and no separate login.
@@ -79,6 +79,36 @@ that is not needed leaves a gap.
 Vegetables counted in pieces need a conversion such as 1 pcs = 80 g to share a total in grams.
 Otherwise Kitchen asks you to check.
 
+## Meal plan
+
+Add a meal on the **Plan** page, or with **Add to plan** in a recipe. It uses the servings of the
+recipe unless you enter others. You can change them at any time. For a recipe with choices, open
+the planned meal, pick, and press **Save to plan**. Until then, Kitchen picks what is in stock.
+
+Planned meals share your stock. If two meals need the same onions, only the first one counts
+them, and the second one shows them as missing. Recipes that are not planned also show what is
+left after the plan. Optional ingredients are not kept back.
+
+**I cooked this** takes the ingredients out of stock once you confirm, and ticks the meal off.
+This also works from the recipe itself. The page keeps showing the last ten meals you cooked.
+
+### Shopping list
+
+**Shopping list** on the Plan page shows what the planned meals lack. Choose your to-do list of
+Home Assistant there once. Then select what to buy and put it on the list. Nothing is added
+without you.
+
+- Staples are rounded up to whole packages, and to at least the amount you set to buy at once.
+- What you may still have, such as rice that is low, is not selected. Neither is anything optional.
+- Items that are on the list already are not added again, also if you wrote them yourself with the
+  name or another name of the item. If the quantity there is too small, Kitchen offers to
+  correct it.
+- Kitchen never removes anything from the list.
+
+After shopping, add what you bought to the stock. Until then it still counts as missing.
+
+The list must support descriptions, as lists of the Local to-do integration do.
+
 ## Timers
 
 A recipe step with a time has a button that starts a timer. It is the same kind of timer that
@@ -100,7 +130,8 @@ Kitchen uses its own colors.
 
 ## Connect Claude
 
-Claude can import and change recipes, items and stock through Home Assistant.
+Claude can import and change recipes, items, stock and the meal plan, and fill the shopping list,
+through Home Assistant.
 
 1. In Home Assistant, open **Settings > Devices & services**. Kitchen appears under
    **Discovered** as a Model Context Protocol Client. Add it.

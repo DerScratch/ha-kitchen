@@ -3,7 +3,8 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -18,7 +19,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import catalog, recipes, stock, timers
+from . import catalog, plan, recipes, shopping, stock, supervisor, timers
 from .access import MCP_PATH, RestrictAccess
 from .assistant import create_server
 from .catalog import Item
@@ -60,6 +61,11 @@ def format_day(day: str) -> str:
     return f"{date.fromisoformat(day):%-d %b %Y}"
 
 
+def format_moment(moment: str) -> str:
+    """Write the day of a stored time, in the time zone of Home Assistant."""
+    return f"{datetime.fromisoformat(moment).astimezone():%-d %b %Y}"
+
+
 templates = Jinja2Templates(
     directory=HERE / "templates",
     context_processors=[lambda request: {"base": base_path(request)}],
@@ -68,6 +74,7 @@ templates.env.filters |= {
     "amount": format_amount,
     "number": input_number,
     "day": format_day,
+    "moment": format_moment,
     "clock": format_clock,
 }
 templates.env.globals |= {
@@ -410,48 +417,79 @@ def create_app(database: Database, version: str) -> Starlette:
         with database.connect() as db:
             return page(request, "recipes.html", recipes=recipes.recipe_list(db))
 
-    def scaled_recipe(request: Request, recipe: Recipe) -> Recipe:
-        servings = number(request.query_params.get("servings", ""), "Servings")
-        return recipe if servings is None else recipes.scale(recipe, servings)
+    def read_picks(form: Any, recipe: Recipe) -> dict[str, list[str]]:
+        """Return what is picked in a form or address, by choice."""
+        return {
+            choice.name: [name.strip() for name in form.getlist(pick_field(position)) if name]
+            for position, choice in enumerate(recipe.choices)
+            if pick_field(position) in form
+        }
 
-    def read_picks(
-        db: Any, request: Request, recipe: Recipe
-    ) -> tuple[dict[str, list[str]], str | None]:
-        """Return what is picked in the address, and what is wrong with it."""
-        picks: dict[str, list[str]] = {}
-        error = None
-        for position, choice in enumerate(recipe.choices):
-            field = pick_field(position)
-            if field not in request.query_params:
-                continue
-            names = [name.strip() for name in request.query_params.getlist(field) if name.strip()]
-            known = []
-            for name in names:
-                if recipes.find_option(db, recipe, choice, name) is not None:
-                    known.append(name)
-                elif choice.pick == recipes.ANY:
-                    if catalog.find_item_id(db, name) is None:
-                        error = catalog.unknown_items_message(db, [name])
-                    else:
-                        known.append(name)
-            # Options can be gone after the recipe was edited.
-            if known or not names:
-                picks[choice.name] = known[:1] if choice.pick == recipes.ONE else known
-        return picks, error
+    @dataclass
+    class View:
+        """A recipe with the servings and picks from the address, or else from the plan."""
 
-    def recipe_state(original: Recipe, recipe: Recipe, keep_servings: bool = True) -> list:
-        """Return the servings and picks as fields, to keep them from page to page."""
-        state = []
-        if keep_servings and recipe.servings != original.servings:
-            state.append(("servings", input_number(recipe.servings)))
-        for position, choice in enumerate(recipe.choices):
-            picked = list(recipes.options(recipe, choice)) or [""]
-            state += [(pick_field(position), name) for name in picked]
-        return state
+        original: Recipe
+        whole: Recipe
+        recipe: Recipe
+        # The planned meal it belongs to, if any
+        meal: plan.Meal | None
+        reserved: recipes.Reserved
+        error: str | None
 
-    def recipe_query(original: Recipe, recipe: Recipe, keep_servings: bool = True) -> str:
-        state = recipe_state(original, recipe, keep_servings)
-        return f"?{urlencode(state)}" if state else ""
+        def state(self, servings: float | None = None) -> list[tuple[str, str]]:
+            """Return meal, servings and picks as fields, to keep them from page to page."""
+            state = []
+            servings = servings or self.recipe.servings
+            if self.meal:
+                state.append(("meal", str(self.meal.id)))
+            if self.meal or servings != self.original.servings:
+                state.append(("servings", input_number(servings)))
+            return state + pick_state(self.recipe)
+
+        def query(self, servings: float | None = None) -> str:
+            state = self.state(servings)
+            return f"?{urlencode(state)}" if state else ""
+
+        @property
+        def changed(self) -> bool:
+            """Whether it differs from what is planned."""
+            planned = self.meal.recipe if self.meal else self.recipe
+            return planned.servings != self.recipe.servings or (
+                pick_state(planned) != pick_state(self.recipe)
+            )
+
+    def pick_state(recipe: Recipe) -> list[tuple[str, str]]:
+        return [
+            (pick_field(position), name)
+            for position, choice in enumerate(recipe.choices)
+            for name in list(recipes.options(recipe, choice)) or [""]
+        ]
+
+    def view_recipe(db: Any, request: Request) -> View:
+        original = recipes.get_recipe(db, request.path_params["recipe_id"])
+        params = request.query_params
+        meal_id = params.get("meal", "")
+        meal = plan.find(db, original.id, int(meal_id) if meal_id.isdecimal() else None)
+        servings = number(params.get("servings", ""), "Servings")
+        if servings is None and meal:
+            servings = meal.recipe.servings
+        whole = original if servings is None else recipes.scale(original, servings)
+        picks, unknown = recipes.known_picks(db, whole, read_picks(params, whole))
+        if meal:
+            planned = {
+                choice.name: list(recipes.options(meal.recipe, choice)) for choice in whole.choices
+            }
+            picks = planned | picks
+        reserved = plan.reserved(db, before=meal.id if meal else None)
+        return View(
+            original,
+            whole,
+            recipes.pick(db, whole, picks, reserved),
+            meal,
+            reserved,
+            catalog.unknown_items_message(db, unknown) if unknown else None,
+        )
 
     def choice_rows(whole: Recipe, picked: Recipe) -> list[dict]:
         """Return the choices with all their options, including other items that were added."""
@@ -470,28 +508,28 @@ def create_app(database: Database, version: str) -> Starlette:
 
     def recipe_page(request: Request) -> Response:
         with database.connect() as db:
-            original = recipes.get_recipe(db, request.path_params["recipe_id"])
-            whole = scaled_recipe(request, original)
-            picks, error = read_picks(db, request, whole)
-            recipe = recipes.pick(db, whole, picks)
-            needs = {need.item.id: need for need in recipes.needs(db, recipe)}
+            view = view_recipe(db, request)
+            recipe = view.recipe
+            needs = {need.item.id: need for need in recipes.needs(db, recipe, view.reserved)}
             # What is not picked shows what there is of it.
-            others = {need.item.id: need for need in recipes.needs(db, whole)}
+            others = {need.item.id: need for need in recipes.needs(db, view.whole, view.reserved)}
             can_add = any(choice.pick == recipes.ANY for choice in recipe.choices)
             items = catalog.items(db) if can_add else []
         return page(
             request,
             "recipe.html",
             recipe=recipe,
-            original=original,
+            original=view.original,
+            meal=view.meal,
+            changed=view.changed,
             needs=needs,
             others=others,
-            choices=choice_rows(whole, recipe),
+            choices=choice_rows(view.whole, recipe),
             items=items,
-            error=error,
-            state=recipe_state(original, recipe),
-            query=recipe_query(original, recipe),
-            unscaled_query=recipe_query(original, recipe, keep_servings=False),
+            error=view.error,
+            state=view.state(),
+            query=view.query(),
+            unscaled_query=view.query(view.original.servings),
             timers=step_timers(recipe),
         )
 
@@ -524,7 +562,11 @@ def create_app(database: Database, version: str) -> Starlette:
             await asyncio.to_thread(timers.start, name, minutes, user_id)
         servings = number(text(form, "servings"), "Servings")
         state = [("servings", input_number(servings))] if servings else []
-        state += [(name, value) for name, value in form.multi_items() if name.startswith("pick-")]
+        state += [
+            (name, value)
+            for name, value in form.multi_items()
+            if name == "meal" or name.startswith("pick-")
+        ]
         query = f"?{urlencode(state)}" if state else ""
         return go(request, f"/recipes/{recipe_id}{query}")
 
@@ -584,23 +626,27 @@ def create_app(database: Database, version: str) -> Starlette:
 
     def cook_page(request: Request) -> Response:
         with database.connect() as db:
-            original = recipes.get_recipe(db, request.path_params["recipe_id"])
-            whole = scaled_recipe(request, original)
-            recipe = recipes.pick(db, whole, read_picks(db, request, whole)[0])
-            needs = recipes.needs(db, recipe)
+            view = view_recipe(db, request)
+            needs = recipes.needs(db, view.recipe)
         return page(
             request,
             "cook.html",
-            recipe=recipe,
+            recipe=view.recipe,
+            meal=view.meal,
             needs=needs,
             levels=stock.LEVELS,
-            picked=list(dict.fromkeys(line.option for line in recipe.ingredients if line.option)),
-            query=recipe_query(original, recipe),
+            picked=picked_options(view.recipe),
+            query=view.query(),
         )
+
+    def picked_options(recipe: Recipe) -> list[str]:
+        return list(dict.fromkeys(line.option for line in recipe.ingredients if line.option))
 
     async def cook(request: Request) -> Response:
         form = await request.form()
         with database.connect() as db:
+            # Before the stock changes, because it can depend on that what is picked.
+            view = view_recipe(db, request)
             for item_id in texts(form, "item"):
                 item = catalog.get_item(db, int(item_id))
                 left = text(form, f"left-{item_id}")
@@ -617,7 +663,100 @@ def create_app(database: Database, version: str) -> Starlette:
                 else:
                     unit = text(form, f"unit-{item_id}")
                     stock.use(db, item, required_number(value, item.name), unit)
-        return go(request, "/")
+            if view.meal:
+                plan.finish(db, view.meal.id, view.recipe.servings)
+        return go(request, "/plan" if view.meal else "/")
+
+    # Meal plan
+
+    def plan_page(request: Request) -> Response:
+        with database.connect() as db:
+            meals = plan.meals(db)
+            return page(
+                request,
+                "plan.html",
+                meals=[
+                    {
+                        "meal": meal,
+                        "query": urlencode({"meal": meal.id}),
+                        "picked": picked_options(meal.recipe),
+                    }
+                    for meal in meals
+                ],
+                to_buy=shopping.to_buy(meals),
+                cooked=plan.cooked(db),
+                recipes=recipes.recipe_list(db),
+            )
+
+    async def plan_meal(request: Request) -> Response:
+        form = await request.form()
+        recipe_id = text(form, "recipe")
+        if not recipe_id:
+            raise KitchenError("Choose a recipe first.")
+        with database.connect() as db:
+            recipe = recipes.get_recipe(db, int(recipe_id))
+            servings = number(text(form, "servings"), "Servings")
+            plan.add(db, recipe.id, servings, read_picks(form, recipe))
+        return go(request, "/plan")
+
+    async def change_meal(request: Request) -> Response:
+        form = await request.form()
+        meal_id = request.path_params["meal_id"]
+        with database.connect() as db:
+            if "remove" in form:
+                plan.remove(db, meal_id)
+            else:
+                meal = next((meal for meal in plan.meals(db) if meal.id == meal_id), None)
+                if meal is None:
+                    raise NotFoundError("This meal is no longer planned.")
+                recipe = recipes.get_recipe(db, meal.recipe.id)
+                servings = number(text(form, "servings"), "Servings")
+                plan.update(db, meal_id, servings, read_picks(form, recipe))
+        return go(request, "/plan")
+
+    # Shopping list
+
+    def shopping_page(request: Request) -> Response:
+        lists: dict[str, str] = {}
+        chosen = error = None
+        try:
+            if supervisor.available():
+                lists = shopping.todo_lists()
+                chosen = shopping.chosen_list(database, lists)
+            purchases = shopping.missing(database, chosen)
+        except KitchenError as caught:
+            # What is missing is useful without Home Assistant too.
+            error = caught
+            chosen = None
+            purchases = shopping.missing(database, None)
+        return page(
+            request,
+            "shopping.html",
+            purchases=purchases,
+            lists=lists,
+            chosen=chosen,
+            error=error,
+        )
+
+    async def update_shopping_list(request: Request) -> Response:
+        form = await request.form()
+        wanted = {int(item_id) for item_id in texts(form, "item")}
+        await asyncio.to_thread(add_to_shopping_list, wanted)
+        return go(request, "/shopping")
+
+    def add_to_shopping_list(item_ids: set[int]) -> None:
+        entity_id, _ = shopping.require_list(database)
+        purchases = shopping.missing(database, entity_id)
+        # The list may have changed since the page was opened.
+        wanted = [line for line in purchases if line.item.id in item_ids and not line.listed]
+        shopping.put_on_list(entity_id, wanted)
+
+    async def choose_shopping_list(request: Request) -> Response:
+        form = await request.form()
+        entity_id = text(form, "list")
+        if entity_id:
+            database.set_shopping_list(entity_id)
+        return go(request, "/shopping")
 
     # Settings
 
@@ -678,6 +817,12 @@ def create_app(database: Database, version: str) -> Starlette:
             Route("/recipes/{recipe_id:int}/steps/{step:int}/timer", change_timer, methods=post),
             Route("/recipes/{recipe_id:int}/cook", cook_page),
             Route("/recipes/{recipe_id:int}/cook", cook, methods=post),
+            Route("/plan", plan_page),
+            Route("/plan", plan_meal, methods=post),
+            Route("/plan/{meal_id:int}", change_meal, methods=post),
+            Route("/shopping", shopping_page),
+            Route("/shopping", update_shopping_list, methods=post),
+            Route("/shopping/list", choose_shopping_list, methods=post),
             Route("/settings", settings_page),
             Route("/settings/stockrooms", save_stockroom, methods=post),
             Route("/settings/stockrooms/{room_id:int}", save_stockroom, methods=post),

@@ -95,6 +95,7 @@ def test_schemas_survive_home_assistant(database):
     assert {name for name, tool in tools.items() if tool.annotations.read_only_hint} == {
         "check_recipe",
         "find_items",
+        "get_meal_plan",
         "get_recipe",
         "get_stock",
         "kitchen_setup",
@@ -163,3 +164,24 @@ def test_recipe_with_choices(call):
     checked = call("check_recipe", recipe_id=1, picks=["pasta"], servings=4)
     assert [(line["item"], line["uses"]) for line in checked["items"]] == [("Pasta", 400)]
     assert "not an option" in call("check_recipe", recipe_id=1, picks=["Onion"])
+
+
+def test_plan_meals_and_shop(call, home_assistant):
+    call("create_items", items=ITEMS)
+    call("create_recipe", recipe=RECIPE)
+    assert call("plan_meal", recipe_id=1)["servings"] == 4
+    changed = call("change_meal", meal_id=1, action="update", servings=8)
+    assert (changed["servings"], changed["possible"]) == (8, False)
+    assert changed["missing"] == ["Onion", "Rice"]
+    assert call("get_meal_plan")["to_buy"][0]["quantity"] == "4 pcs"
+
+    assert "Not in the item catalog" in call("update_shopping_list", items=["Saffron"])
+    assert len(call("update_shopping_list", items=["Onion"])["added_or_corrected"]) == 1
+    listed = call("update_shopping_list")
+    assert listed["shopping_list"] == "Einkaufsliste" and listed["already_listed"] == ["Onion"]
+    assert [entry["summary"] for entry in home_assistant.entries] == ["Onion", "Rice"]
+
+    assert call("change_meal", meal_id=1, action="cooked") == {"cooked": "Onion rice"}
+    plan = call("get_meal_plan")
+    assert (plan["meals"], plan["cooked_last"][0]["servings"]) == ([], 8)
+    assert "no planned meal" in call("change_meal", meal_id=1, action="remove")

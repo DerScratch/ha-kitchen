@@ -79,7 +79,4 @@ def _intent(name: str, slots: dict, device_id: str | None = None) -> dict:
 
 
 def _post(path: str, data: dict) -> str:
-    try:
-        return supervisor.post(f"/core/api/{path}", data).decode()
-    except OSError as error:
-        raise KitchenError(f"Home Assistant can't be reached for the timer: {error}") from error
+    return supervisor.home_assistant(path, data, "the timer")

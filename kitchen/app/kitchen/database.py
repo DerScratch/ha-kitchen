@@ -124,6 +124,18 @@ MIGRATIONS: list[tuple[str, ...]] = [
         "ALTER TABLE recipe_ingredient ADD COLUMN option TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE recipe_step ADD COLUMN option TEXT NOT NULL DEFAULT ''",
     ),
+    (
+        # Without servings, the meal follows the recipe. Picks are JSON, by name of the choice.
+        """CREATE TABLE planned_meal (
+            id INTEGER PRIMARY KEY,
+            recipe_id INTEGER NOT NULL REFERENCES recipe ON DELETE CASCADE,
+            servings REAL CHECK (servings > 0),
+            picks TEXT NOT NULL,
+            planned_at TEXT NOT NULL,
+            cooked_at TEXT
+        )""",
+        "CREATE INDEX planned_meal_recipe ON planned_meal (recipe_id)",
+    ),
 ]
 
 
@@ -183,6 +195,19 @@ class Database:
             return connection.execute(
                 "SELECT version, first_started_at FROM version_history ORDER BY rowid DESC"
             ).fetchall()
+
+    def shopping_list(self) -> str | None:
+        """Return the to-do list in Home Assistant that was chosen for shopping."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT value FROM setting WHERE key = 'shopping_list'")
+            found = row.fetchone()
+            return found and found["value"]
+
+    def set_shopping_list(self, entity_id: str) -> None:
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO setting VALUES ('shopping_list', ?)", (entity_id,)
+            )
 
     def access_key(self) -> str:
         """Return the key for the MCP server. It is created on first use."""

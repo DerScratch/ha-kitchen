@@ -11,13 +11,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import Tool, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, recipes, stock
+from . import catalog, plan, recipes, shopping, stock
 from .database import Database
 from .errors import KitchenError
 from .units import STANDARD_UNITS, Conversion, format_amount, normalize_unit
 
 INSTRUCTIONS = f"""\
-Kitchen holds one household's item catalog, stock and recipes.
+Kitchen holds one household's item catalog, stock, recipes and meal plan.
 
 Adding a recipe:
 1. Rewrite it as the user wants it. Use metric units and short, clear steps. Set servings
@@ -61,7 +61,12 @@ fruit in pcs. When they were bought by weight, add the weight and, if the user c
 the pieces: Kitchen then learns the average weight.
 
 Never take ingredients out of stock on your own. After the user has cooked, propose the
-changes from check_recipe and call change_stock once they confirm.
+changes from check_recipe and call change_stock once they confirm. If the meal was planned,
+then also tick it off with change_meal.
+
+The meal plan lists what the user wants to cook, without dates. Planned meals share the stock:
+what one needs does not count for the later ones. update_shopping_list puts what they lack on
+the user's shopping list in Home Assistant. Tell the user first what you would add.
 """
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -444,6 +449,101 @@ def create_server(database: Database, version: str) -> MCPServer:
             }
 
     @tool(READ)
+    def get_meal_plan() -> dict[str, Any]:
+        """List the planned meals, whether the stock is enough for all of them, and what to buy.
+
+        In to_buy, needed is false if the user has to decide, for the given reason.
+        """
+        with database.connect() as db:
+            meals = plan.meals(db)
+            return {
+                "meals": [meal_data(meal) for meal in meals],
+                "to_buy": [purchase_data(line) for line in shopping.to_buy(meals)],
+                "cooked_last": [
+                    {
+                        "title": row["title"],
+                        "servings": row["servings"],
+                        "cooked_at": row["cooked_at"],
+                    }
+                    for row in plan.cooked(db)
+                ],
+            }
+
+    @tool(CREATE)
+    def plan_meal(
+        recipe_id: int,
+        servings: Annotated[
+            float | None, Field(description="Those of the recipe if left out")
+        ] = None,
+        picks: Annotated[
+            list[str] | None,
+            Field(description="As in check_recipe. If left out, Kitchen picks what is in stock"),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Add a recipe to the meal plan."""
+        with database.connect() as db:
+            by_choice = recipes.picks_by_choice(db, recipes.get_recipe(db, recipe_id), picks or [])
+            return planned_meal(db, plan.add(db, recipe_id, servings, by_choice))
+
+    @tool(CHANGE)
+    def change_meal(
+        meal_id: Annotated[int, Field(description="From get_meal_plan, not the recipe's id")],
+        action: Annotated[
+            Literal["update", "cooked", "remove"],
+            Field(
+                description="update sets the servings or picks. cooked ticks the meal off, but "
+                "takes nothing out of stock"
+            ),
+        ],
+        servings: float | None = None,
+        picks: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Change a planned meal, tick it off after cooking, or remove it."""
+        with database.connect() as db:
+            meal = planned(db, meal_id)
+            if action == "remove":
+                plan.remove(db, meal_id)
+                return {"removed": meal.recipe.title}
+            servings = servings or meal.recipe.servings
+            if action == "cooked":
+                plan.finish(db, meal_id, recipes.scale(meal.recipe, servings).servings)
+                return {"cooked": meal.recipe.title}
+            recipe = recipes.get_recipe(db, meal.recipe.id)
+            plan.update(
+                db, meal_id, servings, recipes.picks_by_choice(db, recipe, picks) if picks else None
+            )
+            return planned_meal(db, meal_id)
+
+    @tool(CHANGE)
+    def update_shopping_list(
+        items: Annotated[
+            list[str] | None,
+            Field(description="Items from to_buy of get_meal_plan. If left out, all needed ones"),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Put what the planned meals lack on the shopping list in Home Assistant.
+
+        Items that are on the list with a smaller quantity are corrected, never added twice.
+        """
+        entity_id, name = shopping.require_list(database)
+        purchases = shopping.missing(database, entity_id)
+        if items is None:
+            wanted = [line for line in purchases if line.needed]
+        else:
+            with database.connect() as db:
+                ids = {catalog.item_by_name(db, item).id for item in items}
+            wanted = [line for line in purchases if line.item.id in ids]
+            if len(wanted) < len(ids):
+                raise KitchenError("Only items that the planned meals lack can be added.")
+        new = [line for line in wanted if not line.listed]
+        shopping.put_on_list(entity_id, new)
+        return {
+            "shopping_list": name,
+            "added_or_corrected": [purchase_data(line) for line in new],
+            "already_listed": [line.item.name for line in wanted if line.listed],
+        }
+
+    @tool(READ)
     def get_stock(
         stockroom: str | None = None, tag: str | None = None, attention_only: bool = False
     ) -> dict[str, Any]:
@@ -527,6 +627,42 @@ def apply_change(db: Connection, item: catalog.Item, change: StockChange) -> flo
     else:
         return stock.use(db, item, change.amount, unit, change.stockroom)
     return 0
+
+
+def planned(db: Connection, meal_id: int) -> plan.Meal:
+    for meal in plan.meals(db):
+        if meal.id == meal_id:
+            return meal
+    raise KitchenError(f"There is no planned meal with id {meal_id}.")
+
+
+def planned_meal(db: Connection, meal_id: int) -> dict[str, Any]:
+    return meal_data(planned(db, meal_id))
+
+
+def meal_data(meal: plan.Meal) -> dict[str, Any]:
+    return {
+        "meal_id": meal.id,
+        "recipe_id": meal.recipe.id,
+        "title": meal.recipe.title,
+        "servings": meal.recipe.servings,
+        "picked": list(
+            dict.fromkeys(line.option for line in meal.recipe.ingredients if line.option)
+        ),
+        "possible": not meal.missing,
+        "missing": meal.missing,
+        "check": meal.check,
+    }
+
+
+def purchase_data(line: shopping.Purchase) -> dict[str, Any]:
+    return {
+        "item": line.item.name,
+        "quantity": line.quantity,
+        "needed": line.needed,
+        "reason": line.reason,
+        "for": line.meals,
+    }
 
 
 def rounded(amount: float | None) -> float | None:

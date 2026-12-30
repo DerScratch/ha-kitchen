@@ -3,8 +3,9 @@
 Manage recipes, track pantry stock, best-by dates and more in Home Assistant.
 
 It has an item catalog, stock and recipes, and AI assistants such as Claude can import
-recipes through Home Assistant. Recipes start timers that notify your phone. Meal planning
-and shopping follow. How to use it is in the [documentation](kitchen/DOCS.md).
+recipes through Home Assistant. Recipes start timers that notify your phone. Plan meals, and
+Kitchen puts what is missing on your shopping list. How to use it is in the
+[documentation](kitchen/DOCS.md).
 
 ## Install
 
