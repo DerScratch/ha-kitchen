@@ -11,6 +11,12 @@
   <h1>Stock</h1>
   <a class="button" href="{{ base }}/stock/count">Count stock</a>
 </header>
+{% if groups %}
+<div class="views" role="group" aria-label="Group stock by">
+  <a href="{{ base }}/"{% if not by_category %} aria-current="true"{% endif %}>By place</a>
+  <a href="{{ base }}/?view=category"{% if by_category %} aria-current="true"{% endif %}>By category</a>
+</div>
+{% endif %}
 {% if attention %}
 <section class="attention">
   <h2>Use soon</h2>
@@ -20,21 +26,27 @@
     {% endfor %}
   </ul>
 </section>
+{% elif groups and by_category %}
+<section>
+  <h2>Use soon</h2>
+  <p>Nothing expires in the next {{ warning_days }} days.</p>
+</section>
 {% endif %}
-{% if rooms | map(attribute=1) | select | list %}
+{% if groups %}
 {{ ui.search("Search stock") }}
 {% else %}
 <p class="empty">Nothing in stock. Add <a href="{{ base }}/items">items</a> first, then count what you have.</p>
 {% endif %}
-{% for room, rows in rooms if rows %}
+{% for name, rows in groups %}
 <section data-group>
-  <h2>{{ room }}</h2>
+  <h2>{{ name }}</h2>
   <ul>
     {% for row in rows %}
     {% set item = row.item %}
     <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
       <div class="grow">
         <a href="{{ base }}/items/{{ item.id }}">{{ item.name }}</a>
+        {% if by_category %}<span class="muted place">{{ row.stockroom }}</span>{% endif %}
         {{ ui.chips(row) }}
       </div>
       {% if item.tracking != "estimate" %}
@@ -42,7 +54,8 @@
       {% endif %}
       <form method="post" action="{{ base }}/stock/quick" class="quick" data-inline>
         <input type="hidden" name="item" value="{{ item.id }}">
-        <input type="hidden" name="stockroom" value="{{ room }}">
+        <input type="hidden" name="stockroom" value="{{ row.stockroom }}">
+        {% if by_category %}<input type="hidden" name="view" value="category">{% endif %}
         {% if item.tracking == "estimate" %}
         {% for level in ["plenty", "low", "empty"] %}
         {{ action(row, level, level, item.name ~ ": " ~ level, row.level == level) }}
@@ -60,7 +73,7 @@
   </ul>
 </section>
 {% endfor %}
-{% if rooms | map(attribute=1) | select | list %}
+{% if groups %}
 <p class="muted">Items that have run out are not shown. Add stock under <a href="{{ base }}/items">Items</a> or <a href="{{ base }}/stock/count">Count stock</a>.</p>
 {% endif %}
 {% endblock %}

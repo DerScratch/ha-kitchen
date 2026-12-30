@@ -16,7 +16,17 @@ function applySearch() {
   }
 }
 
+// Mark the suggested tags that the item has.
+function showTags() {
+  for (const button of document.querySelectorAll("[data-tag]")) {
+    const tags = button.form.elements.tags.value.toLowerCase().split(",");
+    button.ariaPressed = tags.some((tag) => tag.trim() === button.dataset.tag);
+  }
+}
+showTags();
+
 document.addEventListener("input", (event) => {
+  if (event.target.name === "tags") showTags();
   if (!event.target.matches("[data-search]")) return;
   searchText = event.target.value;
   applySearch();
@@ -41,6 +51,13 @@ document.addEventListener("click", (event) => {
     const row = section.querySelector("template").content.cloneNode(true);
     section.querySelector("[data-rows]").append(row);
     section.querySelector("[data-rows]").lastElementChild.querySelector("input, textarea").focus();
+  } else if (button.matches("[data-tag]")) {
+    const input = button.form.elements.tags;
+    const tags = input.value.split(",").map((tag) => tag.trim()).filter(Boolean);
+    const others = tags.filter((tag) => tag.toLowerCase() !== button.dataset.tag);
+    if (others.length === tags.length) others.push(button.dataset.tag);
+    input.value = others.join(", ");
+    showTags();
   } else if (button.matches("[data-remove]")) {
     button.closest(".row").remove();
   } else if (button.dataset.confirm && button.textContent !== button.dataset.confirm) {
