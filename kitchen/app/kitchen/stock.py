@@ -132,6 +132,10 @@ def level(db: Connection, item_id: int) -> str:
     return next((level for level in LEVELS if level in found), EMPTY)
 
 
+def available(db: Connection, item_id: int) -> bool:
+    return any(entry["amount"] or entry["level"] in (PLENTY, LOW) for entry in entries(db, item_id))
+
+
 def overview(db: Connection, today: date | None = None) -> list[dict]:
     """Return one row per item and stockroom, including staples that have run out."""
     today = today or date.today()

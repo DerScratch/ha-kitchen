@@ -3,23 +3,62 @@
 {% set section = "recipes" %}
 {% set heading = "Edit recipe" if recipe_id else "Add recipe" %}
 {% block title %}{{ heading }}{% endblock %}
-{% macro ingredient_row(line=none) %}
+{% macro ingredient_row(line=none, in_choice=false) %}
 <div class="row ingredient">
   <input name="ingredient_amount" value="{{ line.amount | number if line }}" inputmode="decimal" aria-label="Amount" placeholder="Amount" autocomplete="off">
   <input name="ingredient_unit" value="{{ line.unit or '' if line }}" list="units" aria-label="Unit" placeholder="Unit" autocapitalize="none">
   <input name="ingredient_item" value="{{ line.item if line }}" list="items" aria-label="Item" placeholder="Item">
   <input name="ingredient_note" value="{{ line.note if line }}" aria-label="Note" placeholder="Note, such as chopped">
+  {% if in_choice %}
+  <input type="hidden" name="ingredient_optional" value="">
+  <input name="ingredient_option" value="{{ line.option if line and line.option != line.item }}" aria-label="Option" placeholder="Option name">
+  {% else %}
+  <input type="hidden" name="ingredient_option" value="">
   <select name="ingredient_optional" aria-label="Needed">
     <option value="">needed</option>
     <option value="1"{% if line and line.optional %} selected{% endif %}>optional</option>
   </select>
+  {% endif %}
   <button type="button" data-remove aria-label="Remove ingredient">×</button>
+</div>
+{% endmacro %}
+{% macro choice_block(choice=none, lines=[]) %}
+<div class="choice">
+  <div class="fields">
+    <label>Name<input name="choice_name" value="{{ choice.name if choice }}" placeholder="Side, Vegetables" maxlength="100" required></label>
+    <label>Pick
+      <select name="choice_pick" data-pick-select>
+        <option value="one">one</option>
+        <option value="any"{% if choice and choice.pick == "any" %} selected{% endif %}>any number</option>
+      </select>
+    </label>
+    <label>Needed
+      <select name="choice_optional">
+        <option value="">needed</option>
+        <option value="1"{% if choice and choice.optional %} selected{% endif %}>optional</option>
+      </select>
+    </label>
+    <label class="only-any">Total to share
+      <span class="total">
+        <input name="choice_amount" value="{{ choice.amount | number if choice }}" inputmode="decimal" aria-label="Total" placeholder="600" autocomplete="off">
+        <input name="choice_unit" value="{{ choice.unit or '' if choice }}" list="units" aria-label="Unit of the total" placeholder="g" autocapitalize="none">
+      </span>
+    </label>
+  </div>
+  <div data-rows>
+    {% for line in lines %}{{ ingredient_row(line, true) }}{% endfor %}
+    {% if not choice %}{{ ingredient_row(none, true) }}{{ ingredient_row(none, true) }}{% endif %}
+  </div>
+  <template>{{ ingredient_row(none, true) }}</template>
+  <button type="button" data-add>Add option</button>
+  <button type="button" data-remove=".choice">Remove choice</button>
 </div>
 {% endmacro %}
 {% macro step_row(step=none) %}
 <div class="row step">
   <textarea name="step_text" rows="2" aria-label="Step">{{ step.text if step }}</textarea>
   <input name="step_timer" value="{{ step.timer_minutes | number if step }}" inputmode="decimal" aria-label="Timer in minutes" placeholder="Timer, min">
+  <input name="step_option" value="{{ step.option if step }}" list="options" aria-label="Only with option" placeholder="Always">
   <button type="button" data-remove aria-label="Remove step">×</button>
 </div>
 {% endmacro %}
@@ -43,14 +82,24 @@
   <section>
     <h2>Ingredients</h2>
     <div data-rows>
-      {% for line in recipe.ingredients if recipe %}{{ ingredient_row(line) }}{% endfor %}
+      {% for line in (recipe.ingredients if recipe else []) if not line.choice %}{{ ingredient_row(line) }}{% endfor %}
       {% if not recipe %}{{ ingredient_row() }}{% endif %}
     </div>
     <template>{{ ingredient_row() }}</template>
     <button type="button" data-add>Add ingredient</button>
   </section>
   <section>
+    <h2>Choices</h2>
+    <p>For variations, such as rice or baguette as a side. Ingredients with the same option name are used together. With a total, the picked ones share it and need no amounts.</p>
+    <div data-rows>
+      {% for choice in recipe.choices if recipe %}{{ choice_block(choice, recipe.ingredients | selectattr("choice", "equalto", choice.name) | list) }}{% endfor %}
+    </div>
+    <template>{{ choice_block() }}</template>
+    <button type="button" data-add>Add choice</button>
+  </section>
+  <section>
     <h2>Steps</h2>
+    <p>If a step is only for one option of a choice, such as cooking the rice, enter that option.</p>
     <div data-rows>
       {% for step in recipe.steps if recipe %}{{ step_row(step) }}{% endfor %}
       {% if not recipe %}{{ step_row() }}{% endif %}
@@ -60,6 +109,7 @@
   </section>
   <datalist id="items">{% for item in items %}<option value="{{ item.name }}">{% endfor %}</datalist>
   <datalist id="units">{% for unit in units %}<option value="{{ unit }}">{% endfor %}</datalist>
+  <datalist id="options"></datalist>
   <datalist id="categories">{% for category in categories %}<option value="{{ category }}">{% endfor %}</datalist>
   <div class="actions sticky">
     <button class="primary">Save recipe</button>

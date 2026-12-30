@@ -28,6 +28,18 @@ Adding a recipe:
 3. Show the user the finished recipe and the items you would add. Save only once they agree.
 4. Create missing items with create_items, then save with create_recipe.
 
+Choices are for recipes with variations. Give the recipe a choice, and name it in each
+ingredient that belongs to it:
+- pick "one", such as a side of rice or baguette. Each option has its own amounts. Several
+  ingredients form one option if you give them the same option name.
+- pick "any", such as the vegetables in fried rice. Set the choice's amount to the total that
+  the picked ones share, and leave out the amounts of its ingredients. Only without a total does
+  each have its own amount. List the vegetables that suit the recipe. For the share to be
+  compared with the stock, items need a conversion to the unit of the total.
+Make a choice optional if the recipe also works without it. For a step that only one option
+needs, such as cooking the rice, set the step's option. Before the user cooks, ask what they
+pick, and pass it as picks to check_recipe.
+
 Items are generic products ("Onion", not "2 chopped onions"), in the language the catalog
 already uses. How an item is tracked:
 - staple: comes in packages and is kept in reserve, like milk, oil, rice or pasta. Counted in
@@ -114,7 +126,27 @@ class IngredientInput(Input):
     amount: Annotated[float | None, Field(description="Leave out for 'to taste'")] = None
     unit: Annotated[str | None, Field(description="pcs if left out")] = None
     note: Annotated[str, Field(description="Such as 'finely chopped' or 'for the sauce'")] = ""
-    optional: bool = False
+    optional: Annotated[bool, Field(description="Not within a choice")] = False
+    choice: Annotated[str, Field(description="Name of the choice it belongs to, if any")] = ""
+    option: Annotated[
+        str,
+        Field(
+            description="Within a choice: name of the option, the item's name if left out. "
+            "Ingredients with the same option are used together"
+        ),
+    ] = ""
+
+
+class ChoiceInput(Input):
+    """Ingredients to pick from. The ingredients name the choice they belong to."""
+
+    name: Annotated[str, Field(description="Such as Side or Vegetables")]
+    pick: Literal["one", "any"]
+    optional: Annotated[bool, Field(description="The recipe also works without it")] = False
+    amount: Annotated[
+        float | None, Field(description="Only with pick any: total that the picked ones share")
+    ] = None
+    unit: Annotated[str | None, Field(description="Unit of the total")] = None
 
 
 class StepInput(Input):
@@ -122,6 +154,9 @@ class StepInput(Input):
     timer_minutes: Annotated[
         float | None, Field(description="Only if the step needs a timer. One timer per step")
     ] = None
+    option: Annotated[
+        str, Field(description="Only if the step is just for one option of a choice: its name")
+    ] = ""
 
 
 class RecipeInput(Input):
@@ -129,6 +164,7 @@ class RecipeInput(Input):
     servings: float
     ingredients: list[IngredientInput]
     steps: list[StepInput]
+    choices: list[ChoiceInput] = []
     description: str = ""
     category: Annotated[str, Field(description="Such as Main, Soup, Dessert or Cocktail")] = ""
     tags: list[str] = []
@@ -144,6 +180,7 @@ class RecipeChanges(Input):
     ] = None
     ingredients: list[IngredientInput] | None = None
     steps: list[StepInput] | None = None
+    choices: list[ChoiceInput] | None = None
     description: str | None = None
     category: str | None = None
     tags: list[str] | None = None
@@ -348,16 +385,31 @@ def create_server(database: Database, version: str) -> MCPServer:
             return f"Deleted '{title}'."
 
     @tool(READ)
-    def check_recipe(recipe_id: int, servings: float | None = None) -> dict[str, Any]:
+    def check_recipe(
+        recipe_id: int,
+        servings: float | None = None,
+        picks: Annotated[
+            list[str] | None,
+            Field(
+                description="Options the user picked from the recipe's choices. Where any can be "
+                "picked, other catalog items work too"
+            ),
+        ] = None,
+    ) -> dict[str, Any]:
         """Compare a recipe with the stock.
+
+        For choices without picks, Kitchen picks what is in stock. "choices" shows what is
+        picked and what else there is.
 
         Status "check" means that the user has to look, for the given reason. "uses" is what
         cooking takes out of stock, in the given unit.
         """
         with database.connect() as db:
             recipe = recipes.get_recipe(db, recipe_id)
-            recipe = recipes.scale(recipe, servings) if servings else recipe
+            whole = recipes.scale(recipe, servings) if servings else recipe
+            recipe = recipes.pick(db, whole, recipes.picks_by_choice(db, whole, picks or []))
             needs = [(need, *recipes.use_amount(need)) for need in recipes.needs(db, recipe)]
+            in_stock = {need.item.name: need.in_stock for need in recipes.needs(db, whole)}
             return {
                 "title": recipe.title,
                 "servings": recipe.servings,
@@ -373,6 +425,21 @@ def create_server(database: Database, version: str) -> MCPServer:
                         "optional": need.optional,
                     }
                     for need, amount, unit in needs
+                ],
+                "choices": [
+                    {
+                        "name": choice.name,
+                        "picked": list(recipes.options(recipe, choice)),
+                        "not_picked": [
+                            {
+                                "option": option,
+                                "in_stock": {line.item: in_stock[line.item] for line in lines},
+                            }
+                            for option, lines in recipes.options(whole, choice).items()
+                            if option not in recipes.options(recipe, choice)
+                        ],
+                    }
+                    for choice in recipe.choices
                 ],
             }
 
@@ -484,6 +551,8 @@ def recipe_fields(fields: dict[str, Any]) -> dict[str, Any]:
         fields["ingredients"] = [recipes.Ingredient(**line) for line in fields["ingredients"]]
     if "steps" in fields:
         fields["steps"] = [recipes.Step(**step) for step in fields["steps"]]
+    if "choices" in fields:
+        fields["choices"] = [recipes.Choice(**choice) for choice in fields["choices"]]
     return fields
 
 
@@ -524,9 +593,22 @@ def recipe_data(recipe: recipes.Recipe) -> dict[str, Any]:
                 "note": line.note,
                 "optional": line.optional,
             }
+            | ({"choice": line.choice, "option": line.option} if line.choice else {})
             for line in recipe.ingredients
         ],
+        "choices": [
+            {
+                "name": choice.name,
+                "pick": choice.pick,
+                "optional": choice.optional,
+                "amount": rounded(choice.amount),
+                "unit": choice.unit,
+            }
+            for choice in recipe.choices
+        ],
         "steps": [
-            {"text": step.text, "timer_minutes": step.timer_minutes} for step in recipe.steps
+            {"text": step.text, "timer_minutes": step.timer_minutes}
+            | ({"option": step.option} if step.option else {})
+            for step in recipe.steps
         ],
     }

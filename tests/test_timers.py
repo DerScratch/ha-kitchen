@@ -75,6 +75,7 @@ def client(database, home_assistant):
     headers = {"X-Remote-User-Id": "fabian"}
     with TestClient(app, client=(INGRESS_PROXY, 1234), headers=headers) as client:
         steps = {"step_text": ["Cook.", "Serve."], "step_timer": ["10,5", ""]}
+        steps["step_option"] = ["", ""]
         client.post("/recipes/new", data={"title": "Soup", "servings": "2", **steps})
         yield client
 

@@ -4,7 +4,7 @@
 {% block title %}Take out of stock{% endblock %}
 {% block main %}
 <h1>Take out of stock</h1>
-<p>{{ recipe.title }}, {{ recipe.servings | amount }} servings. Correct what differs. Nothing changes until you confirm.</p>
+<p>{{ recipe.title }}, {{ recipe.servings | amount }} servings{% if picked %}, with {{ picked | join(", ") }}{% endif %}. Correct what differs. Nothing changes until you confirm.</p>
 <form method="post">
   <section>
     <ul>
@@ -42,7 +42,7 @@
   </section>
   <div class="actions">
     <button class="primary">Take out of stock</button>
-    <a class="button" href="{{ base }}/recipes/{{ recipe.id }}">Cancel</a>
+    <a class="button" href="{{ base }}/recipes/{{ recipe.id }}{{ query }}">Cancel</a>
   </div>
 </form>
 {% endblock %}

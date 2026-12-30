@@ -2,7 +2,7 @@ import pytest
 
 from kitchen import catalog, recipes, stock
 from kitchen.errors import KitchenError
-from kitchen.recipes import Ingredient, Recipe, Step
+from kitchen.recipes import Choice, Ingredient, Recipe, Step
 
 
 def save(db, *ingredients, **fields):
@@ -121,3 +121,84 @@ def test_average_weights_leave_room_for_doubt(db, item):
 )
 def test_amounts_are_also_shown_in_the_other_unit(item, name, amount, unit, text):
     assert recipes.other_unit(item(name), Ingredient(name, amount, unit)) == text
+
+
+SIDE = Choice("Side")
+SHARED = Choice("Vegetables", "any", amount=600, unit="g")
+
+
+def test_choice_picks_what_is_in_stock_and_expires_first(db, item):
+    recipe = save(
+        db,
+        Ingredient("Onion", 1),
+        Ingredient("Pasta", 200, "g", choice="side"),
+        Ingredient("Rice", choice="Side"),
+        Ingredient("Minced meat", 100, "g", choice="Side", option="Meatballs"),
+        Ingredient("Milk", 100, "ml", choice="Side", option="meatballs"),
+        steps=[Step("Boil it.", 8, "pasta"), Step("Roll them.", option="Meatballs"), Step("Eat.")],
+        choices=[SIDE],
+    )
+
+    def used(picks=None):
+        picked = recipes.pick(db, recipe, picks)
+        return [line.item for line in picked.ingredients], [step.number for step in picked.steps]
+
+    assert used() == (["Onion", "Pasta"], [1, 3])  # Nothing is there, so it is the first one.
+    stock.set_level(db, item("Rice"), "plenty")
+    assert used() == (["Onion", "Rice"], [3])
+    stock.add(db, item("Minced meat"), 100, expires_on="2030-01-01")
+    stock.add(db, item("Milk"), 1)
+    assert used() == (["Onion", "Minced meat", "Milk"], [2, 3])
+    assert used({"Side": ["Pasta"]}) == (["Onion", "Pasta"], [1, 3])
+    for wrong in (["Pasta", "Rice"], ["Oil"]):
+        with pytest.raises(KitchenError):
+            recipes.pick(db, recipe, {"Side": wrong})
+
+
+def test_picked_options_share_the_total(db, item):
+    recipe = save(
+        db,
+        *[Ingredient(name, choice="Vegetables") for name in ("Onion", "Minced meat", "Pasta")],
+        choices=[SHARED],
+    )
+
+    def amounts(picks=None, servings=4):
+        picked = recipes.pick(db, recipes.scale(recipe, servings), picks)
+        return {line.item: line.amount for line in picked.ingredients}
+
+    assert amounts() == {"Onion": 600}
+    stock.add(db, item("Onion"), 2)
+    stock.add(db, item("Minced meat"), 300)
+    stock.add(db, item("Pasta"), 1)
+    assert amounts() == {"Onion": 200, "Minced meat": 200, "Pasta": 200}
+    stock.set_total(db, item("Onion"), 1)  # 150 g are not enough for a third.
+    assert amounts() == {"Minced meat": 300, "Pasta": 300}
+    assert amounts(servings=2) == {"Onion": 100, "Minced meat": 100, "Pasta": 100}
+    # Any other item can join, and an alias finds the option.
+    assert amounts({"Vegetables": ["Zwiebel", "Rice"]}) == {"Onion": 300, "Rice": 300}
+    assert amounts({"Vegetables": []}) == {}
+
+
+def test_optional_choice_is_left_out(db):
+    choice = Choice("Variant", optional=True)
+    lines = [Ingredient(name, choice="Variant", option="Rich") for name in ("Oil", "Milk")]
+    recipe = save(db, *lines, choices=[choice])
+    assert recipes.pick(db, recipe).ingredients == []
+    assert len(recipes.pick(db, recipe, {"Variant": ["rich"]}).ingredients) == 2
+
+
+@pytest.mark.parametrize(
+    ("choices", "lines", "steps", "message"),
+    [
+        ([SIDE], [Ingredient("Rice", choice="Side")], [], "at least two options"),
+        ([SIDE, SIDE], [], [], "two choices"),
+        ([], [Ingredient("Rice", choice="Side")], [], "no choice 'Side'"),
+        ([Choice("Side", amount=5)], [], [], "only a choice where you can pick several"),
+        ([SHARED], [Ingredient("Rice", 5, choice="Vegetables")], [], "leave out its own amount"),
+        ([SIDE], [Ingredient("Rice", choice="Side", optional=True)], [], "can't be optional"),
+        ([], [Ingredient("Rice")], [Step("Cook.", option="Rice")], "no choice has this option"),
+    ],
+)
+def test_wrong_choices_are_explained(db, choices, lines, steps, message):
+    with pytest.raises(KitchenError, match=message):
+        save(db, *lines, choices=choices, steps=steps)
