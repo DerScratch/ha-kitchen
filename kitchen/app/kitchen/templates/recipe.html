@@ -25,7 +25,9 @@
     {% for line in recipe.ingredients %}
     {% set need = needs[line.item_id] %}
     <li>
-      <span class="quantity">{% if line.amount is not none %}{{ line.amount | amount }} {{ line.unit }}{% endif %}</span>
+      <span class="quantity">{% if line.amount is not none %}{{ line.amount | amount }} {{ line.unit }}
+        {%- if other_unit(need.item, line) %}<small>{{ other_unit(need.item, line) }}</small>{% endif %}
+      {% endif %}</span>
       <div class="grow">
         <a href="{{ base }}/items/{{ line.item_id }}">{{ line.item }}</a>
         {% if line.note %}<span class="muted">{{ line.note }}</span>{% endif %}

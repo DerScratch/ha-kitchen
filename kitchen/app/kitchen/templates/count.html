@@ -4,7 +4,7 @@
 {% block title %}Count stock{% endblock %}
 {% block main %}
 <h1>Count stock</h1>
-<p>Go through each stockroom and correct what differs. For staples, count unopened packages only.</p>
+<p>Go through each stockroom and correct what differs. For staples, count closed packages, and enter what is left of the opened one.</p>
 {% if rooms | map(attribute=1) | select | list %}
 {{ ui.search("Search items") }}
 {% else %}
@@ -18,7 +18,7 @@
       {% for row in rows %}
       {% set item = row.item %}
       {% set was = row.level or "" if item.tracking == "estimate" else row.amount | number %}
-      <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+      <li{% if item.has_opened %} class="opened"{% endif %} data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
         <label class="grow" for="count-{{ item.id }}-{{ loop.index }}-{{ room }}">{{ item.name }}</label>
         <input type="hidden" name="item" value="{{ item.id }}">
         <input type="hidden" name="stockroom" value="{{ room }}">
@@ -31,6 +31,24 @@
         {% else %}
         <input id="count-{{ item.id }}-{{ loop.index }}-{{ room }}" class="number" name="now" value="{{ was }}" inputmode="decimal" autocomplete="off">
         <span class="unit">{{ item.unit }}</span>
+        {% endif %}
+        {% if item.has_opened %}
+        {% set hint = "Left of the opened " ~ item.unit ~ " of " ~ item.name %}
+        {% if is_weighed(item) %}
+        {% set left = (row.opened * package_size(item)[0]) | number if row.opened else "" %}
+        <input type="hidden" name="opened_was" value="{{ left }}">
+        <input class="number" name="opened_now" value="{{ left }}" inputmode="decimal" autocomplete="off" aria-label="{{ hint }}" placeholder="open">
+        <span class="unit">g open</span>
+        {% else %}
+        <input type="hidden" name="opened_was" value="{{ row.opened | number if row.opened }}">
+        <select name="opened_now" aria-label="{{ hint }}">
+          <option value="">none open</option>
+          <option value="1"{% if row.opened > 0.99 %} selected{% endif %}>full</option>
+          {{ ui.share_options(item, row.opened if row.opened <= 0.99 else 0) }}
+        </select>
+        {% endif %}
+        {% else %}
+        <input type="hidden" name="opened_was"><input type="hidden" name="opened_now">
         {% endif %}
       </li>
       {% endfor %}

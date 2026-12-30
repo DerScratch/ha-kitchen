@@ -43,14 +43,14 @@
   <ul>
     {% for row in rows %}
     {% set item = row.item %}
-    <li data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+    <li{% if row.opened or row.expires_on %} class="opened"{% endif %} data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
       <div class="grow">
         <a href="{{ base }}/items/{{ item.id }}">{{ item.name }}</a>
         {% if by_category %}<span class="muted place">{{ row.stockroom }}</span>{% endif %}
         {{ ui.chips(row) }}
       </div>
       {% if item.tracking != "estimate" %}
-      <span class="amount{% if row.low %} low{% endif %}">{{ row.amount | amount }} {{ item.unit }}</span>
+      <span class="amount{% if row.low %} low{% endif %}">{{ row.text }}</span>
       {% endif %}
       <form method="post" action="{{ base }}/stock/quick" class="quick" data-inline>
         <input type="hidden" name="item" value="{{ item.id }}">
@@ -61,7 +61,12 @@
         {{ action(row, level, level, item.name ~ ": " ~ level, row.level == level) }}
         {% endfor %}
         {% elif item.tracking == "staple" %}
-        {{ action(row, "use", "Opened", "Opened one " ~ item.unit ~ " of " ~ item.name) }}
+        {% if row.opened %}
+        <select name="left" aria-label="Left of the opened {{ item.unit }} of {{ item.name }}" data-submit>{{ ui.share_options(item, row.opened) }}</select>
+        {{ action(row, "finish", "Empty", "The opened " ~ item.unit ~ " of " ~ item.name ~ " is empty") }}
+        {% elif row.amount %}
+        {{ action(row, "open", "Opened", "Opened one " ~ item.unit ~ " of " ~ item.name) }}
+        {% endif %}
         {{ action(row, "add", "+1", "Add one " ~ item.unit ~ " of " ~ item.name) }}
         {% elif item.unit not in ["g", "ml", "kg", "l"] %}
         {{ action(row, "use", "−1", "Use one " ~ item.unit ~ " of " ~ item.name) }}

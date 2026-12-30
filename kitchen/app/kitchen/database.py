@@ -101,6 +101,12 @@ MIGRATIONS: list[tuple[str, ...]] = [
             PRIMARY KEY (recipe_id, position)
         )""",
     ),
+    (
+        # Existing staples keep counting unopened packages only.
+        "ALTER TABLE item ADD COLUMN track_opened INTEGER NOT NULL DEFAULT 0",
+        # The amount of an opened package is the part of it that is left.
+        "ALTER TABLE stock ADD COLUMN opened INTEGER NOT NULL DEFAULT 0",
+    ),
 ]
 
 

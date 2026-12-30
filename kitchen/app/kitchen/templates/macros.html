@@ -8,6 +8,17 @@
 {% endfor %}
 {% endmacro %}
 
+{# What is left of an opened package, chosen by eye. "share" is what is left now. #}
+{% macro share_options(item, share) %}
+{% set levels = [(0.75, "¾ left"), (0.5, "½ left"), (0.25, "¼ left"), (0.125, "almost empty")] %}
+{% if share and share | number not in levels | map("first") | map("number") %}
+<option value="{{ share | number }}" selected>{{ "full" if share > 0.99 else describe_opened(item, share) ~ " left" }}</option>
+{% endif %}
+{% for value, label in levels %}
+<option value="{{ value }}"{% if share | number == value | number %} selected{% endif %}>{{ label }}</option>
+{% endfor %}
+{% endmacro %}
+
 {% macro search(label) %}
 <input class="search" type="search" placeholder="{{ label }}" aria-label="{{ label }}" data-search>
 {% endmacro %}

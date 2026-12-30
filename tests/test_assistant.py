@@ -108,4 +108,28 @@ def test_schemas_survive_home_assistant(database):
     ingredient = passed_on("create_recipe")["recipe"]["properties"]["ingredients"]["items"]
     assert ingredient["properties"]["amount"]["description"].startswith("Number.")
     change = passed_on("change_stock")["changes"]["items"]["properties"]
-    assert change["action"]["enum"] == ["add", "use", "set"]
+    assert change["action"]["enum"] == ["add", "use", "set", "open", "set_opened"]
+
+
+def test_opened_packages_and_counted_pieces(call):
+    size = [{"unit": "pack", "amount": 500, "other_unit": "g"}]
+    pasta = {"name": "Pasta", "stockroom": "Pantry", "tracking": "staple", "unit": "pack"}
+    call("create_items", items=[{**pasta, "conversions": size}, ITEMS[0]])
+    changed = call(
+        "change_stock",
+        changes=[
+            {"item": "Pasta", "action": "add", "amount": 2},
+            {"item": "Pasta", "action": "open"},
+            {"item": "Pasta", "action": "set_opened", "amount": 80, "unit": "g"},
+            {"item": "Onion", "action": "add", "amount": 1, "unit": "kg", "pieces": 10},
+        ],
+    )["changed"]
+    assert [line["in_stock"] for line in changed] == [
+        "2 pack",
+        "1 pack + 1 open",
+        "1 pack + 80 g open",
+        "10 pcs",
+    ]
+    assert call("get_stock")["stock"][1]["in_stock"] == "1 pack + 80 g open"
+    onion = call("find_items", names=["Onion"])["items"][0]
+    assert onion["conversions"][0]["amount"] == 100

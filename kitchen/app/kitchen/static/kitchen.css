@@ -140,7 +140,10 @@ li select { width: auto; }
 .tags button { min-height: 2.25rem; padding: 0 .75rem; color: var(--muted); font-size: .875rem; font-weight: 400; }
 .tags [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 
+.quantity small { display: block; color: var(--muted); font-size: .75rem; }
+
 .quick { display: flex; gap: .25rem; }
+.quick select { padding: 0 .5rem; font-size: .875rem; }
 .quick button { min-width: 2.75rem; padding: 0 .75rem; font-size: .875rem; }
 .quick [aria-pressed="false"] { color: var(--muted); font-weight: 400; }
 .quick [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
@@ -251,4 +254,6 @@ code { overflow-wrap: anywhere; }
   .conversion { grid-template-columns: auto 1fr auto 1fr; }
   .conversion [name="conversion_other"] { grid-column: 2 / 4; }
   .quantity { width: 4.5rem; }
+  .opened { flex-wrap: wrap; justify-content: flex-end; }
+  .opened .grow { flex-basis: 45%; }
 }

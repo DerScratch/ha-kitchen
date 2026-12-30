@@ -10,7 +10,7 @@
 </header>
 <p>
   {% if item.tracking == "staple" %}
-  Staple, counted in unopened {{ item.unit }}. Restock below {{ item.min_amount | amount }}, buy {{ item.rebuy_amount | amount }}.
+  Staple, counted in closed {{ item.unit }}{% if item.has_opened %} and what is left of the opened one{% endif %}. Restock below {{ item.min_amount | amount }}, buy {{ item.rebuy_amount | amount }}.
   {% elif estimate %}
   Estimated as plenty, low or empty.
   {% else %}
@@ -24,18 +24,31 @@
 {% if item.tags %}<p>{% for tag in item.tags %}<span class="chip">{{ tag }}</span> {% endfor %}</p>{% endif %}
 
 <section>
-  <h2>In stock{% if not estimate %}: {{ total | amount }} {{ item.unit }}{% endif %}</h2>
+  <h2>In stock{% if not estimate %}: {{ summary }}{% endif %}</h2>
   {% for entry in entries %}
   <form method="post" action="{{ base }}/stock/{{ entry.id }}" class="fields entry">
     {% if estimate %}
     <p class="amount">{{ entry.level }}</p>
     {% else %}
+    {% if entry.opened and package_size(item) %}
+    {% set size, size_unit = package_size(item) %}
+    <label>Left of the opened {{ item.unit }} ({{ size_unit }})<input name="amount" value="{{ (entry.amount * size) | number }}" inputmode="decimal" autocomplete="off"></label>
+    <input type="hidden" name="unit" value="{{ size_unit }}">
+    {% elif entry.opened %}
+    <label>Left of the opened {{ item.unit }}<select name="amount">
+      {% if entry.amount <= 0.99 %}<option value="1">full</option>{% endif %}
+      {{ ui.share_options(item, entry.amount) }}
+    </select></label>
+    {% else %}
     <label>Amount ({{ item.unit }})<input name="amount" value="{{ entry.amount | number }}" inputmode="decimal" autocomplete="off"></label>
     {% endif %}
+    {% endif %}
     <label>Stockroom<select name="stockroom">{{ ui.options(rooms, entry.stockroom) }}</select></label>
-    {% if item.track_expiry or entry.expires_on or entry.opened_on %}
+    {% if item.track_expiry or entry.expires_on or entry.opened_on or entry.opened %}
     <label>Expires<input type="date" name="expires_on" value="{{ entry.expires_on or '' }}"></label>
+    {% if entry.opened or not item.has_opened %}
     <label>Opened<input type="date" name="opened_on" value="{{ entry.opened_on or '' }}"></label>
+    {% endif %}
     {% endif %}
     <div class="actions">
       <button>Save</button>
@@ -55,6 +68,13 @@
     {% else %}
     <label>Amount<input name="amount" inputmode="decimal" autocomplete="off" required></label>
     <label>Unit<input name="unit" value="{{ item.unit }}" autocapitalize="none"></label>
+    {% if has_pieces %}
+    <label class="wide" data-pieces="{{ piece_weight or '' }}" hidden>
+      How many {{ item.unit }} are that?{% if piece_weight %} Suggested from {{ piece_weight | amount }} g each.{% endif %}
+      <input name="pieces" inputmode="decimal" autocomplete="off" disabled required>
+      Correct it if you counted: Kitchen remembers the new average weight.
+    </label>
+    {% endif %}
     {% endif %}
     <label>Stockroom<select name="stockroom">{{ ui.options(rooms, item.stockroom) }}</select></label>
     {% if item.track_expiry %}

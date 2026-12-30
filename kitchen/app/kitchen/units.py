@@ -87,6 +87,10 @@ def conversion_factor(source: str, target: str, conversions: list[Conversion]) -
     return None
 
 
+def is_weight(unit: str) -> bool:
+    return STANDARD_UNITS.get(unit, ("", 0))[0] == "g"
+
+
 def check_amount(amount: float, what: str = "The amount") -> float:
     if not math.isfinite(amount) or amount < 0 or amount > 1e9:
         raise KitchenError(f"{what} must be a number that is not negative.")
@@ -97,3 +101,25 @@ def format_amount(amount: float) -> str:
     digits = 0 if amount >= 100 else 1 if amount >= 10 else 2
     text = f"{amount:.{digits}f}"
     return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+# How much is left in an opened package, as people estimate it
+SHARES = {0.75: "¾", 0.5: "½", 0.25: "¼", 0.125: "⅛"}
+
+
+def format_share(share: float) -> str:
+    """Write a part of a package: ½ if it is close to that, otherwise 0.33."""
+    for value, symbol in SHARES.items():
+        if abs(share - value) <= 0.01:
+            return symbol
+    return format_amount(share)
+
+
+def format_pieces(amount: float) -> str:
+    """Write a number of pieces that comes from an average weight: 2.4 is "2–3"."""
+    nearest = round(amount)
+    if nearest and abs(amount - nearest) <= 0.2:
+        return str(nearest)
+    if amount < 1:
+        return format_share(min(SHARES, key=lambda share: abs(share - amount)))
+    return f"{math.floor(amount)}–{math.ceil(amount)}"

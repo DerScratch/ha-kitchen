@@ -25,7 +25,15 @@ from .database import Database
 from .discovery import announce
 from .errors import KitchenError, NotFoundError
 from .recipes import Ingredient, Recipe, Step
-from .units import COMMON_UNITS, Conversion, format_amount, normalize_unit
+from .units import (
+    COMMON_UNITS,
+    STANDARD_UNITS,
+    Conversion,
+    conversion_factor,
+    format_amount,
+    is_weight,
+    normalize_unit,
+)
 
 HERE = Path(__file__).parent
 
@@ -60,6 +68,13 @@ templates.env.filters |= {
     "number": input_number,
     "day": format_day,
     "clock": format_clock,
+}
+templates.env.globals |= {
+    "describe_opened": stock.describe_opened,
+    "is_weighed": stock.is_weighed,
+    "other_unit": recipes.other_unit,
+    "package_size": stock.package_size,
+    "use_amount": recipes.use_amount,
 }
 templates.env.trim_blocks = True
 templates.env.lstrip_blocks = True
@@ -109,6 +124,7 @@ def item_from_form(form: FormData, item_id: int | None) -> Item:
         min_amount=required_number(text(form, "min_amount") or "1", "Minimum"),
         rebuy_amount=required_number(text(form, "rebuy_amount") or "1", "Buy"),
         track_expiry="track_expiry" in form,
+        track_opened="track_opened" in form,
         conversions=[
             Conversion(unit, required_number(amount, "The amount of a conversion"), other)
             for unit, amount, other in rows
@@ -169,6 +185,8 @@ def create_app(database: Database, version: str) -> Starlette:
         with database.connect() as db:
             rows = [row for row in stock.overview(db) if row["in_stock"]]
             rooms = [room["name"] for room in catalog.stockrooms(db)]
+        for row in rows:
+            row["text"] = stock.describe(row["item"], row["amount"], row["level"], row["opened"])
         if by_category:
             groups = stock.by_category(rows)
         else:
@@ -188,6 +206,13 @@ def create_app(database: Database, version: str) -> Starlette:
             item = catalog.get_item(db, int(text(form, "item")))
             room = text(form, "stockroom")
             match text(form, "action"):
+                case "open":
+                    stock.open_package(db, item, room)
+                case "finish":
+                    stock.set_opened(db, item, 0, stockroom=room)
+                case "":  # Choosing what is left does not press a button.
+                    left = required_number(text(form, "left"), item.name)
+                    stock.set_opened(db, item, left, stockroom=room)
                 case "add":
                     stock.add(db, item, 1, stockroom=room)
                 case "use":
@@ -201,7 +226,7 @@ def create_app(database: Database, version: str) -> Starlette:
             rows = stock.overview(db)
             listed = {row["item"].id for row in rows}
             rows += [
-                {"item": item, "stockroom": item.stockroom, "amount": 0, "level": None}
+                {"item": item, "stockroom": item.stockroom, "amount": 0, "level": None, "opened": 0}
                 for item in catalog.items(db)
                 if item.id not in listed
             ]
@@ -221,13 +246,19 @@ def create_app(database: Database, version: str) -> Starlette:
             texts(form, "stockroom"),
             texts(form, "was"),
             texts(form, "now"),
+            texts(form, "opened_was"),
+            texts(form, "opened_now"),
             strict=True,
         )
         with database.connect() as db:
-            for item_id, room, was, now in rows:
+            for item_id, room, was, now, opened_was, opened_now in rows:
+                item = catalog.get_item(db, int(item_id))
+                if opened_now != opened_was:
+                    unit = "g" if stock.is_weighed(item) else None
+                    left = number(opened_now, item.name) or 0
+                    stock.set_opened(db, item, left, unit, room)
                 if now == was or not now:
                     continue
-                item = catalog.get_item(db, int(item_id))
                 if item.tracking == catalog.ESTIMATE:
                     stock.set_level(db, item, now, room)
                 else:
@@ -246,6 +277,7 @@ def create_app(database: Database, version: str) -> Starlette:
                     db,
                     entry_id,
                     amount=number(text(form, "amount"), "Amount"),
+                    unit=text(form, "unit"),
                     stockroom=text(form, "stockroom"),
                     expires_on=text(form, "expires_on"),
                     opened_on=text(form, "opened_on"),
@@ -267,7 +299,9 @@ def create_app(database: Database, version: str) -> Starlette:
                 "item.html",
                 item=item,
                 entries=stock.entries(db, item_id),
-                total=stock.total(db, item_id),
+                summary=stock.summary(db, item),
+                piece_weight=conversion_factor(item.unit, "g", item.conversions),
+                has_pieces=item.tracking == catalog.MEASURED and item.unit not in STANDARD_UNITS,
                 recipes=catalog.recipes_using(db, item_id),
                 rooms=[room["name"] for room in catalog.stockrooms(db)],
                 levels=stock.LEVELS,
@@ -282,14 +316,14 @@ def create_app(database: Database, version: str) -> Starlette:
             if item.tracking == catalog.ESTIMATE:
                 stock.set_level(db, item, text(form, "level"), room)
             else:
-                stock.add(
-                    db,
-                    item,
-                    required_number(text(form, "amount"), "The amount"),
-                    normalize_unit(text(form, "unit")),
-                    room,
-                    text(form, "expires_on"),
-                )
+                amount = required_number(text(form, "amount"), "The amount")
+                unit = normalize_unit(text(form, "unit"))
+                expires_on = text(form, "expires_on")
+                pieces = number(text(form, "pieces"), "The number of pieces")
+                if pieces is not None and is_weight(unit):
+                    stock.add_weighed(db, item, amount, unit, pieces, room, expires_on)
+                else:
+                    stock.add(db, item, amount, unit, room, expires_on)
         return go(request, f"/items/{item_id}")
 
     async def edit_item(request: Request) -> Response:
@@ -454,13 +488,20 @@ def create_app(database: Database, version: str) -> Starlette:
         with database.connect() as db:
             for item_id in texts(form, "item"):
                 item = catalog.get_item(db, int(item_id))
+                left = text(form, f"left-{item_id}")
+                if left == "new":
+                    stock.set_opened(db, item, 0)
+                    stock.open_package(db, item)
+                elif left:
+                    stock.set_opened(db, item, required_number(left, item.name))
                 value = text(form, f"use-{item_id}")
                 if not value:
                     continue
                 if item.tracking == catalog.ESTIMATE:
                     stock.set_level(db, item, value)
                 else:
-                    stock.use(db, item, required_number(value, item.name))
+                    unit = text(form, f"unit-{item_id}")
+                    stock.use(db, item, required_number(value, item.name), unit)
         return go(request, "/")
 
     # Settings
