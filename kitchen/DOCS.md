@@ -49,8 +49,8 @@ small, instead of calling it missing.
 The page shows only what is in stock. When something has run out, add it again on the page
 of the item or with **Count stock**.
 
-**By place** groups the items by stockroom. **By category** groups them by their tags, such as
-vegetables, pasta or rice, with everything that expires soon at the top. The groups come from
+The items are grouped by category, such as vegetables, pasta or rice, with everything that
+expires soon at the top. **By place** groups them by stockroom instead. The categories come from
 the tags that are suggested when you edit an item. An item with several of these tags is in the
 first group that fits, so cheese is not listed again under dairy. Items with only tags of your
 own are grouped by the first of them, and items without tags are under **Other**.
@@ -94,9 +94,9 @@ This also works from the recipe itself. The page keeps showing the last ten meal
 
 ### Shopping list
 
-**Shopping list** on the Plan page shows what the planned meals lack. Choose your to-do list of
-Home Assistant there once. Then select what to buy and put it on the list. Nothing is added
-without you.
+**Shopping list** on the Plan page shows what the planned meals lack. Select what to buy
+and put it on your to-do list of Home Assistant. Nothing is added without you. If you have
+several lists, choose the one for shopping once in the **Settings** of Kitchen.
 
 - Staples are rounded up to whole packages, and to at least the amount you set to buy at once.
 - What you may still have, such as rice that is low, is not selected. Neither is anything optional.

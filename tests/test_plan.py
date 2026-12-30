@@ -193,12 +193,18 @@ def test_shopping_list_has_to_be_chosen(client, home_assistant, monkeypatch):
     client.post("/plan", data={"recipe": "2"})
     home_assistant.lists["todo.other"] = "Other"
     page = client.get("/shopping").text
-    assert "Choose your shopping list" in page and "Put on" not in page
+    assert "choose the list in the" in page and "Put on" not in page
     assert client.post("/shopping", data={"item": "2"}).status_code == 400
-    page = client.post("/shopping/list", data={"list": "todo.other"}).text
-    assert "Put on Other" in page
+    assert "Choose your shopping list" in client.get("/settings").text
+    page = client.post("/settings/shopping-list", data={"list": "todo.other"}).text
+    assert '<option value="todo.other" selected>' in page
+    assert "Choose your shopping list" not in page
+    assert "Put on Other" in client.get("/shopping").text
 
     monkeypatch.setenv("SUPERVISOR_URL", "http://127.0.0.1:1")
     page = client.get("/shopping")
     assert page.status_code == 200
     assert "be reached for the shopping list" in page.text and "Rice" in page.text
+    page = client.get("/settings")
+    assert page.status_code == 200
+    assert "be reached for the shopping list" in page.text and "Stockrooms" in page.text
