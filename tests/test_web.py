@@ -56,7 +56,7 @@ def test_every_page_opens_empty_and_filled(client, onion):
     client.post("/recipes/new", data=recipe_form())
     paths = "/ /stock/count /items /items/new /items/1 /items/1/edit /recipes /recipes/new"
     paths += " /recipes/1 /recipes/1?servings=5 /recipes/1/edit /recipes/1/cook /settings"
-    paths += " /plan /shopping"
+    paths += " /plan /plan/add /shopping"
     for path in paths.split():
         page = client.get(path, headers=INGRESS)
         assert page.status_code == 200, path

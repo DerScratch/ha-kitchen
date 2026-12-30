@@ -7,11 +7,11 @@
   <h1>Recipes</h1>
   <a class="button primary" href="{{ base }}/recipes/new">Add recipe</a>
 </header>
-{% if recipes %}
+{% if groups %}
 {{ ui.search("Search by title, category or tag") }}
-{% for category, group in recipes | groupby("category") %}
+{% for category, group in groups %}
 <section data-group>
-  <h2>{{ category or "No category" }}</h2>
+  <h2>{{ category }}</h2>
   <ul>
     {% for recipe in group %}
     <li data-text="{{ ([recipe.title, recipe.category] + recipe.tags) | join(' ') }}">

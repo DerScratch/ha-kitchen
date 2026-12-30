@@ -415,7 +415,8 @@ def create_app(database: Database, version: str) -> Starlette:
 
     def recipes_page(request: Request) -> Response:
         with database.connect() as db:
-            return page(request, "recipes.html", recipes=recipes.recipe_list(db))
+            groups = recipes.by_category(recipes.recipe_list(db))
+        return page(request, "recipes.html", groups=groups)
 
     def read_picks(form: Any, recipe: Recipe) -> dict[str, list[str]]:
         """Return what is picked in a form or address, by choice."""
@@ -685,8 +686,16 @@ def create_app(database: Database, version: str) -> Starlette:
                 ],
                 to_buy=shopping.to_buy(meals),
                 cooked=plan.cooked(db),
-                recipes=recipes.recipe_list(db),
+                has_recipes=bool(recipes.recipe_list(db)),
             )
+
+    def add_meals_page(request: Request) -> Response:
+        with database.connect() as db:
+            planned: dict[int, list[float]] = {}
+            for meal in plan.meals(db):
+                planned.setdefault(meal.recipe.id, []).append(meal.recipe.servings)
+            groups = recipes.by_category(recipes.recipe_list(db))
+        return page(request, "add_meals.html", groups=groups, planned=planned)
 
     async def plan_meal(request: Request) -> Response:
         form = await request.form()
@@ -697,7 +706,8 @@ def create_app(database: Database, version: str) -> Starlette:
             recipe = recipes.get_recipe(db, int(recipe_id))
             servings = number(text(form, "servings"), "Servings")
             plan.add(db, recipe.id, servings, read_picks(form, recipe))
-        return go(request, "/plan")
+        # On the page for it, people often add several meals.
+        return go(request, "/plan/add" if "more" in form else "/plan")
 
     async def change_meal(request: Request) -> Response:
         form = await request.form()
@@ -819,6 +829,7 @@ def create_app(database: Database, version: str) -> Starlette:
             Route("/recipes/{recipe_id:int}/cook", cook, methods=post),
             Route("/plan", plan_page),
             Route("/plan", plan_meal, methods=post),
+            Route("/plan/add", add_meals_page),
             Route("/plan/{meal_id:int}", change_meal, methods=post),
             Route("/shopping", shopping_page),
             Route("/shopping", update_shopping_list, methods=post),

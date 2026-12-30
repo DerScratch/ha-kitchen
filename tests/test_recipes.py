@@ -202,3 +202,13 @@ def test_optional_choice_is_left_out(db):
 def test_wrong_choices_are_explained(db, choices, lines, steps, message):
     with pytest.raises(KitchenError, match=message):
         save(db, *lines, choices=choices, steps=steps)
+
+
+def test_categories_start_with_meals_and_end_with_cocktails():
+    names = ["Cocktail", "", "Sauce", "Grillen", "Dessert", "Salat", "Mains", "side dish"]
+    groups = recipes.by_category([{"category": name} for name in names])
+    assert [name for name, _ in groups] == [
+        *("Mains", "side dish", "Salat"),
+        *("Grillen", "No category"),
+        *("Dessert", "Sauce", "Cocktail"),
+    ]

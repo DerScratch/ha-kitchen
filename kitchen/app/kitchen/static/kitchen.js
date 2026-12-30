@@ -77,6 +77,11 @@ document.addEventListener("click", (event) => {
     if (others.length === tags.length) others.push(button.dataset.tag);
     input.value = others.join(", ");
     showTags();
+  } else if (button.matches("[data-step]")) {
+    const input = button.parentElement.querySelector("input");
+    const servings = Number(input.value.replace(",", ".")) + Number(button.dataset.step);
+    // Up to three decimals, as the app writes numbers.
+    if (servings > 0) input.value = Number(servings.toFixed(3));
   } else if (button.matches("[data-remove]")) {
     button.closest(button.dataset.remove || ".row").remove();
   } else if (button.dataset.confirm && button.textContent !== button.dataset.confirm) {
@@ -138,6 +143,10 @@ document.addEventListener("submit", async (event) => {
 
   event.preventDefault();
   const label = event.submitter?.getAttribute("aria-label");
+  // What was entered for other rows stays.
+  const kept = [...document.querySelectorAll("[data-keep]")].filter(
+    (input) => input.form !== form && input.value !== input.defaultValue,
+  );
   try {
     // form.action would be the button with that name.
     const response = await fetch(form.getAttribute("action"), {
@@ -149,6 +158,10 @@ document.addEventListener("submit", async (event) => {
   } catch {
     location.reload();
     return;
+  }
+  for (const { id, value } of kept) {
+    const input = document.getElementById(id);
+    if (input) input.value = value;
   }
   countDown();
   const search = document.querySelector("[data-search]");
