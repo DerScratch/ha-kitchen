@@ -43,7 +43,7 @@
   <ul>
     {% for row in rows %}
     {% set item = row.item %}
-    <li{% if row.opened %} class="opened"{% endif %} data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+    <li{% if row.opened or row.expires_on %} class="opened"{% endif %} data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
       <div class="grow">
         <a href="{{ base }}/items/{{ item.id }}">{{ item.name }}</a>
         {% if by_category %}<span class="muted place">{{ row.stockroom }}</span>{% endif %}
