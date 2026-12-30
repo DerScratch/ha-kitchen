@@ -120,7 +120,17 @@ button, .button {
 .danger { color: var(--danger); }
 input.number { width: 5.5rem; text-align: right; }
 li select { width: auto; }
-.search { margin-top: .5rem; background: var(--card); }
+.search { display: flex; gap: .5rem; margin-top: .5rem; }
+.search input { background: var(--card); }
+.search [aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.filters { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .5rem; }
+.filters[data-open] { flex-direction: column; gap: .75rem; }
+.filters .heading { width: 100%; margin: 0; color: var(--muted); font-size: .875rem; }
+.filters button { min-height: 2.75rem; }
+/* The closed panel only shows what is on, to remove it with a tap. */
+.filters:not([data-open]) :is(.heading, [aria-pressed="false"]),
+.filters:not([data-open]) .tags:not(:has([aria-pressed="true"])) { display: none; }
+.filters:not([data-open]) [aria-pressed="true"]::after { content: "×" / ""; margin-left: .375rem; }
 
 .views { display: flex; gap: .25rem; margin: .25rem 0 .75rem; }
 .views a {
@@ -186,7 +196,12 @@ legend .muted { font-size: .875rem; font-weight: 400; }
 .part .grow { padding-left: 1.875rem; }
 .conversion { grid-template-columns: auto 1fr auto 1fr 1fr 2.75rem; }
 .stockroom { grid-template-columns: 1fr auto auto; }
-.add-meal { grid-template-columns: 1fr 6.5rem auto; }
+.add-meal form { display: flex; align-items: center; gap: .5rem; }
+.planned-servings { font-size: .875rem; }
+.stepper { display: flex; border: 1px solid var(--line); border-radius: .5rem; }
+.stepper button { min-width: 2.75rem; padding: 0; border: 0; background: none; font-size: 1.25rem; }
+.stepper label { width: 4rem; padding-top: .125rem; color: var(--muted); font-size: .6875rem; line-height: 1.2; text-align: center; }
+.stepper input { min-height: 1.75rem; padding: 0; border: 0; background: none; font-size: 1rem; font-weight: 600; text-align: center; }
 
 [data-tracking="estimate"] .not-estimate,
 [data-tracking]:not([data-tracking="staple"]) .only-staple { display: none; }
@@ -232,7 +247,7 @@ code { overflow-wrap: anywhere; }
 }
 [data-material-you] section ::placeholder { color: var(--muted); opacity: .75; }
 [data-material-you] .attention { border-color: var(--warn-page); }
-[data-material-you] :is(button, .button, nav a, .views a) { border-radius: 1.5rem; }
+[data-material-you] :is(button, .button, .stepper, nav a, .views a) { border-radius: 1.5rem; }
 [data-material-you] :is(nav a[aria-current], .views a[aria-current], .quick [aria-pressed="true"], .tags [aria-pressed="true"]) {
   border-color: transparent;
   background: var(--md-sys-color-secondary-container);
@@ -281,6 +296,8 @@ code { overflow-wrap: anywhere; }
   .meal .grow { flex-basis: 100%; }
   .meal .buttons { margin-left: auto; }
   .meal :is(button, .button) { padding: 0 .75rem; font-size: .875rem; }
-  .add-meal { grid-template-columns: 1fr auto; }
-  .add-meal select { grid-column: 1 / -1; }
+  .add-meal .stepper button { min-width: 2.25rem; }
+  .add-meal .stepper label { width: 3.25rem; }
+  .add-meal .primary { padding: 0 .75rem; }
+  header .buttons .button { padding: 0 .75rem; font-size: .875rem; }
 }

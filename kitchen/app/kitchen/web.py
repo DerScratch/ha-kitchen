@@ -1,7 +1,7 @@
 """Web UI, served inside Home Assistant through ingress, and the MCP server next to it."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -66,6 +66,10 @@ def format_moment(moment: str) -> str:
     return f"{datetime.fromisoformat(moment).astimezone():%-d %b %Y}"
 
 
+def item_filters(item: Item, stockroom: str = "") -> dict[str, list[str]]:
+    return {"Category": [catalog.category(item)], "Place": [stockroom or item.stockroom]}
+
+
 templates = Jinja2Templates(
     directory=HERE / "templates",
     context_processors=[lambda request: {"base": base_path(request)}],
@@ -80,6 +84,7 @@ templates.env.filters |= {
 templates.env.globals |= {
     "describe_opened": stock.describe_opened,
     "is_weighed": stock.is_weighed,
+    "item_filters": item_filters,
     "other_unit": recipes.other_unit,
     "package_size": stock.package_size,
     "use_amount": recipes.use_amount,
@@ -199,6 +204,22 @@ def choices_of_ingredients(form: FormData) -> list[str]:
     return choices
 
 
+def filter_values(
+    rows: Iterable[dict[str, list[str]]], order: Iterable[str]
+) -> dict[str, list[str]]:
+    """Return the values that rows can be filtered by: known ones in their order, then others."""
+    found: dict[str, set[str]] = {}
+    for row in rows:
+        for heading, values in row.items():
+            found.setdefault(heading, set()).update(values)
+    ranks = {value: rank for rank, value in enumerate(order)}
+    return {
+        heading: sorted(values, key=lambda value: (ranks.get(value, len(ranks)), value.casefold()))
+        for heading, values in found.items()
+        if values
+    }
+
+
 def pick_field(position: int) -> str:
     return f"pick-{position}"
 
@@ -230,6 +251,11 @@ def create_app(database: Database, version: str) -> Starlette:
             rooms = [room["name"] for room in catalog.stockrooms(db)]
         for row in rows:
             row["text"] = stock.describe(row["item"], row["amount"], row["level"], row["opened"])
+            marks = {"Use soon": row["expires_soon"], "Opened": row["opened"], "Low": row["low"]}
+            row["filters"] = {
+                "Status": [mark for mark, applies in marks.items() if applies],
+                **item_filters(row["item"], row["stockroom"]),
+            }
         if by_category:
             groups = stock.by_category(rows)
         else:
@@ -239,6 +265,10 @@ def create_app(database: Database, version: str) -> Starlette:
             "stock.html",
             by_category=by_category,
             groups=[(name, found) for name, found in groups if found],
+            filters=filter_values(
+                (row["filters"] for row in rows),
+                ["Use soon", "Opened", "Low", *catalog.CATEGORIES.values(), *rooms],
+            ),
             warning_days=stock.EXPIRY_WARNING.days,
             attention=[row for row in rows if row["expires_soon"]],
         )
@@ -279,6 +309,10 @@ def create_app(database: Database, version: str) -> Starlette:
             request,
             "count.html",
             rooms=[(room, [row for row in rows if row["stockroom"] == room]) for room in rooms],
+            filters=filter_values(
+                (item_filters(row["item"], row["stockroom"]) for row in rows),
+                [*catalog.CATEGORIES.values(), *rooms],
+            ),
             levels=stock.LEVELS,
         )
 
@@ -331,7 +365,10 @@ def create_app(database: Database, version: str) -> Starlette:
 
     def items_page(request: Request) -> Response:
         with database.connect() as db:
-            return page(request, "items.html", items=catalog.items(db))
+            items = catalog.items(db)
+            rooms = [room["name"] for room in catalog.stockrooms(db)]
+        filters = filter_values(map(item_filters, items), [*catalog.CATEGORIES.values(), *rooms])
+        return page(request, "items.html", items=items, filters=filters)
 
     def item_page(request: Request) -> Response:
         item_id = request.path_params["item_id"]
@@ -413,9 +450,24 @@ def create_app(database: Database, version: str) -> Starlette:
 
     # Recipes
 
+    def recipe_groups(db: Any) -> dict[str, Any]:
+        """Return the recipes by category, and what they can be filtered by."""
+        rows = recipes.recipe_list(db)
+        reserved = plan.reserved(db)
+        for row in rows:
+            missing = recipes.is_missing_items(db, row["id"], reserved)
+            row["filters"] = {
+                "Stock": [] if missing else ["Nothing missing"],
+                "Category": [row["category"] or recipes.NO_CATEGORY],
+                "Tags": row["tags"],
+            }
+        groups = recipes.by_category(rows)
+        filters = filter_values((row["filters"] for row in rows), [name for name, _ in groups])
+        return {"groups": groups, "filters": filters}
+
     def recipes_page(request: Request) -> Response:
         with database.connect() as db:
-            return page(request, "recipes.html", recipes=recipes.recipe_list(db))
+            return page(request, "recipes.html", **recipe_groups(db))
 
     def read_picks(form: Any, recipe: Recipe) -> dict[str, list[str]]:
         """Return what is picked in a form or address, by choice."""
@@ -685,8 +737,15 @@ def create_app(database: Database, version: str) -> Starlette:
                 ],
                 to_buy=shopping.to_buy(meals),
                 cooked=plan.cooked(db),
-                recipes=recipes.recipe_list(db),
+                has_recipes=bool(recipes.recipe_list(db)),
             )
+
+    def add_meals_page(request: Request) -> Response:
+        with database.connect() as db:
+            planned: dict[int, list[float]] = {}
+            for meal in plan.meals(db):
+                planned.setdefault(meal.recipe.id, []).append(meal.recipe.servings)
+            return page(request, "add_meals.html", planned=planned, **recipe_groups(db))
 
     async def plan_meal(request: Request) -> Response:
         form = await request.form()
@@ -697,7 +756,8 @@ def create_app(database: Database, version: str) -> Starlette:
             recipe = recipes.get_recipe(db, int(recipe_id))
             servings = number(text(form, "servings"), "Servings")
             plan.add(db, recipe.id, servings, read_picks(form, recipe))
-        return go(request, "/plan")
+        # On the page for it, people often add several meals.
+        return go(request, "/plan/add" if "more" in form else "/plan")
 
     async def change_meal(request: Request) -> Response:
         form = await request.form()
@@ -835,6 +895,7 @@ def create_app(database: Database, version: str) -> Starlette:
             Route("/recipes/{recipe_id:int}/cook", cook, methods=post),
             Route("/plan", plan_page),
             Route("/plan", plan_meal, methods=post),
+            Route("/plan/add", add_meals_page),
             Route("/plan/{meal_id:int}", change_meal, methods=post),
             Route("/shopping", shopping_page),
             Route("/shopping", update_shopping_list, methods=post),

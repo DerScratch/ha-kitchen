@@ -19,8 +19,22 @@
 {% endfor %}
 {% endmacro %}
 
-{% macro search(label) %}
-<input class="search" type="search" placeholder="{{ label }}" aria-label="{{ label }}" data-search>
+{# "page" names the filters, which stay until they are removed. "filters" has the values to
+   choose from by heading. Rows have theirs in data-filters. #}
+{% macro search(label, page, filters) %}
+<div class="search">
+  <input type="search" placeholder="{{ label }}" aria-label="{{ label }}" data-search>
+  {% if filters %}<button type="button" aria-expanded="false" aria-controls="filters" data-filter-toggle>Filter</button>{% endif %}
+</div>
+<div class="filters" id="filters" data-page="{{ page }}">
+  {% for heading, values in filters.items() %}
+  <div class="tags" role="group" aria-label="{{ heading }}" data-heading="{{ heading }}">
+    <span class="heading">{{ heading }}</span>
+    {% for value in values %}<button type="button" aria-pressed="false" data-filter="{{ value }}">{{ value }}</button>{% endfor %}
+  </div>
+  {% endfor %}
+</div>
+<p class="empty" data-no-match hidden>Nothing matches. <button type="button" data-clear>Clear search and filter</button></p>
 {% endmacro %}
 
 {% macro chips(row) %}

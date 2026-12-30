@@ -36,6 +36,22 @@ CHECK = "check"  # The app can't tell, for example because an opened pack may be
 # Weights of pieces are averages, so stock this close to the needed amount may be enough.
 CLOSE_CALL = 0.85
 
+# The order of categories on the pages, in English and German. A plural s is fine too.
+CATEGORY_ORDER = (
+    ("main", "main course", "main dish", "hauptgericht", "hauptspeise"),
+    ("side", "side dish", "beilage"),
+    ("salad", "salat"),
+    ("soup", "suppe"),
+    ("starter", "appetizer", "vorspeise"),
+    ("breakfast", "frühstück"),
+    (),  # All others
+    ("dessert", "nachtisch", "nachspeise"),
+    ("sauce", "dip", "soße"),
+    ("drink", "getränk"),
+    ("cocktail",),
+)
+NO_CATEGORY = "No category"
+
 # How many options of a choice can be picked
 ONE = "one"
 ANY = "any"
@@ -117,6 +133,20 @@ def recipe_list(db: Connection) -> list[dict]:
         tags.setdefault(row["recipe_id"], []).append(row["tag"])
     rows = db.execute("SELECT id, title, category, servings, description FROM recipe ORDER BY key")
     return [{**dict(row), "tags": tags.get(row["id"], [])} for row in rows]
+
+
+def by_category(rows: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Group rows of the list: what makes a meal first, cocktails last."""
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(row["category"] or NO_CATEGORY, []).append(row)
+    return sorted(groups.items(), key=lambda group: (_category_rank(group[0]), group[0].casefold()))
+
+
+def _category_rank(category: str) -> int:
+    keys = {name_key(category), name_key(category).removesuffix("s")}
+    ranks = (rank for rank, names in enumerate(CATEGORY_ORDER) if keys & set(names))
+    return next(ranks, CATEGORY_ORDER.index(()))
 
 
 def get_recipe(db: Connection, recipe_id: int) -> Recipe:
@@ -526,6 +556,12 @@ def _suggest(
 def needs(db: Connection, recipe: Recipe, reserved: Reserved | None = None) -> list[Need]:
     """Compare a recipe with the stock, one entry per item. Pick from its choices first."""
     return _needs(db, {item.id: item for item in items(db)}, recipe.ingredients, reserved or {})
+
+
+def is_missing_items(db: Connection, recipe_id: int, reserved: Reserved) -> bool:
+    """Whether something it can't do without is missing, with the best picks of its choices."""
+    recipe = pick(db, get_recipe(db, recipe_id), reserved=reserved)
+    return any(need.status == MISSING and not need.optional for need in needs(db, recipe, reserved))
 
 
 def _needs(

@@ -56,7 +56,7 @@ def test_every_page_opens_empty_and_filled(client, onion):
     client.post("/recipes/new", data=recipe_form())
     paths = "/ /stock/count /items /items/new /items/1 /items/1/edit /recipes /recipes/new"
     paths += " /recipes/1 /recipes/1?servings=5 /recipes/1/edit /recipes/1/cook /settings"
-    paths += " /plan /shopping"
+    paths += " /plan /plan/add /shopping"
     for path in paths.split():
         page = client.get(path, headers=INGRESS)
         assert page.status_code == 200, path
@@ -266,3 +266,21 @@ def test_choices_from_editing_to_cooking(client, database, onion):
     assert "Not in the item catalog: Saffron" in page
     assert 'value="Rice" data-submit checked' in page
     assert "Pick at least one." in client.get("/recipes/1?pick-1=").text
+
+
+def test_lists_can_be_filtered(client, database, onion):
+    with database.connect() as db:
+        save_item(db, Item("Milk", "Fridge"))
+    client.post("/recipes/new", data=recipe_form())
+    page = client.get("/recipes").text
+    assert 'data-filter="No category"' in page
+    assert 'data-filter="Nothing missing"' not in page
+    client.post(
+        f"/items/{onion}/stock", data={"amount": "50", "unit": "pcs", "stockroom": "Pantry"}
+    )
+    assert 'data-filter="Nothing missing"' in client.get("/plan/add").text
+    page = client.get("/").text
+    assert 'data-filter="Pantry"' in page
+    assert 'data-filter="Fridge"' not in page
+    assert 'data-filter="Fridge"' in client.get("/items").text
+    assert 'data-filter="Fridge"' in client.get("/stock/count").text

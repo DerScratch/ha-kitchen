@@ -208,3 +208,12 @@ def test_shopping_list_has_to_be_chosen(client, home_assistant, monkeypatch):
     page = client.get("/settings")
     assert page.status_code == 200
     assert "be reached for the shopping list" in page.text and "Stockrooms" in page.text
+
+
+def test_add_several_meals(client):
+    assert 'href="/plan/add"' in client.get("/plan").text
+    page = client.post("/plan", data={"recipe": "1", "servings": "3", "more": "1"})
+    assert page.url.path == "/plan/add"
+    assert "On your plan: 3 servings" in page.text
+    page = client.post("/plan", data={"recipe": "1", "servings": "2,5", "more": "1"}).text
+    assert "On your plan: 3 + 2.5 servings" in page

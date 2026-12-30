@@ -1,19 +1,79 @@
 // The delegated listeners keep working after data-inline forms replace the page's content.
 
-// Filter lists while typing, and hide groups without a match.
+// Filter lists while typing or with the chosen filters, and hide groups without a match.
 let searchText = "";
+let filtersOpen = false;
+
+function filterButtons() {
+  return [...document.querySelectorAll("[data-filter]")];
+}
+
+function filterKey() {
+  return `kitchen-filters-${document.getElementById("filters").dataset.page}`;
+}
+
+// The chosen values by heading
+function chosenFilters() {
+  const chosen = {};
+  for (const button of filterButtons()) {
+    if (button.ariaPressed !== "true") continue;
+    (chosen[button.parentElement.dataset.heading] ??= []).push(button.dataset.filter);
+  }
+  return chosen;
+}
+
+// Filters stay on while going from page to page, until the app is closed.
+function saveFilters() {
+  try {
+    sessionStorage.setItem(filterKey(), JSON.stringify(chosenFilters()));
+  } catch {
+    // The browser may not allow storage. Then they only last on this page.
+  }
+}
+
+function showFilters() {
+  const panel = document.getElementById("filters");
+  if (!panel) return;
+  let saved = {};
+  try {
+    saved = JSON.parse(sessionStorage.getItem(filterKey())) ?? {};
+  } catch {}
+  for (const button of filterButtons()) {
+    const values = saved[button.parentElement.dataset.heading] ?? [];
+    button.ariaPressed = values.includes(button.dataset.filter);
+  }
+  openFilters(filtersOpen);
+}
+
+function openFilters(open) {
+  filtersOpen = open;
+  document.getElementById("filters").toggleAttribute("data-open", open);
+  const toggle = document.querySelector("[data-filter-toggle]");
+  if (toggle) toggle.ariaExpanded = open;
+}
 
 function applySearch() {
   const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+  // Any of the values under a heading, but every heading
+  const chosen = Object.entries(chosenFilters());
+  let found = false;
   for (const group of document.querySelectorAll("[data-group]")) {
     let matches = 0;
     for (const row of group.querySelectorAll("[data-text]")) {
       const text = row.dataset.text.toLowerCase();
-      row.hidden = !words.every((word) => text.includes(word));
+      const filters = JSON.parse(row.dataset.filters);
+      row.hidden =
+        !words.every((word) => text.includes(word)) ||
+        !chosen.every(([heading, values]) =>
+          values.some((value) => filters[heading]?.includes(value)),
+        );
       if (!row.hidden) matches += 1;
     }
     group.hidden = matches === 0;
+    found ||= matches > 0;
   }
+  const message = document.querySelector("[data-no-match]");
+  if (message) message.hidden = found;
 }
 
 // Mark the suggested tags that the item has.
@@ -77,6 +137,22 @@ document.addEventListener("click", (event) => {
     if (others.length === tags.length) others.push(button.dataset.tag);
     input.value = others.join(", ");
     showTags();
+  } else if (button.matches("[data-filter-toggle]")) {
+    openFilters(!filtersOpen);
+  } else if (button.matches("[data-filter]")) {
+    button.ariaPressed = button.ariaPressed !== "true";
+    saveFilters();
+    applySearch();
+  } else if (button.matches("[data-clear]")) {
+    for (const filter of filterButtons()) filter.ariaPressed = false;
+    saveFilters();
+    searchText = document.querySelector("[data-search]").value = "";
+    applySearch();
+  } else if (button.matches("[data-step]")) {
+    const input = button.parentElement.querySelector("input");
+    const servings = Number(input.value.replace(",", ".")) + Number(button.dataset.step);
+    // Up to three decimals, as the app writes numbers.
+    if (servings > 0) input.value = Number(servings.toFixed(3));
   } else if (button.matches("[data-remove]")) {
     button.closest(button.dataset.remove || ".row").remove();
   } else if (button.dataset.confirm && button.textContent !== button.dataset.confirm) {
@@ -138,6 +214,10 @@ document.addEventListener("submit", async (event) => {
 
   event.preventDefault();
   const label = event.submitter?.getAttribute("aria-label");
+  // What was entered for other rows stays.
+  const kept = [...document.querySelectorAll("[data-keep]")].filter(
+    (input) => input.form !== form && input.value !== input.defaultValue,
+  );
   try {
     // form.action would be the button with that name.
     const response = await fetch(form.getAttribute("action"), {
@@ -150,9 +230,14 @@ document.addEventListener("submit", async (event) => {
     location.reload();
     return;
   }
+  for (const { id, value } of kept) {
+    const input = document.getElementById(id);
+    if (input) input.value = value;
+  }
   countDown();
   const search = document.querySelector("[data-search]");
   if (search) search.value = searchText;
+  showFilters();
   applySearch();
   if (label) document.querySelector(`button[aria-label="${CSS.escape(label)}"]`)?.focus();
 });
@@ -181,6 +266,10 @@ setInterval(countDown, 1000);
 
 // Going back shows the page as it was left, including the mark that it was sent.
 addEventListener("pageshow", () => {
+  // The browser may have filled in the search again.
+  searchText = document.querySelector("[data-search]")?.value ?? "";
+  showFilters();
+  applySearch();
   for (const form of document.forms) {
     delete form.dataset.sending;
     suggestPieces(form);

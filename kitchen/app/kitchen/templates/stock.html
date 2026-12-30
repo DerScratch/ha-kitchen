@@ -33,7 +33,7 @@
 </section>
 {% endif %}
 {% if groups %}
-{{ ui.search("Search stock") }}
+{{ ui.search("Search stock", "stock", filters) }}
 {% else %}
 <p class="empty">Nothing in stock. Add <a href="{{ base }}/items">items</a> first, then count what you have.</p>
 {% endif %}
@@ -43,7 +43,7 @@
   <ul>
     {% for row in rows %}
     {% set item = row.item %}
-    <li{% if row.opened or row.expires_on %} class="opened"{% endif %} data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}">
+    <li{% if row.opened or row.expires_on %} class="opened"{% endif %} data-text="{{ ([item.name] + item.aliases + item.tags) | join(' ') }}" data-filters='{{ row.filters | tojson }}'>
       <div class="grow">
         <a href="{{ base }}/items/{{ item.id }}">{{ item.name }}</a>
         {% if by_category %}<span class="muted place">{{ row.stockroom }}</span>{% endif %}

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% set section = "plan" %}
+{% block title %}Add Meals{% endblock %}
+{% block main %}
+<header>
+  <h1>Add Meals</h1>
+  <a class="button" href="{{ base }}/plan">Meal plan</a>
+</header>
+{% if groups %}
+{{ ui.search("Search recipes", "add-meals", filters) }}
+{% for category, group in groups %}
+<section data-group>
+  <h2>{{ category }}</h2>
+  <ul>
+    {% for recipe in group %}
+    <li class="add-meal" data-text="{{ ([recipe.title, recipe.category] + recipe.tags) | join(' ') }}" data-filters='{{ recipe.filters | tojson }}'>
+      <div class="grow">
+        <a href="{{ base }}/recipes/{{ recipe.id }}">{{ recipe.title }}</a>
+        {% if recipe.id in planned %}
+        <div class="muted planned-servings">On your plan: {{ planned[recipe.id] | map("amount") | join(" + ") }} servings</div>
+        {% endif %}
+      </div>
+      <form method="post" action="{{ base }}/plan" data-inline>
+        <input type="hidden" name="recipe" value="{{ recipe.id }}">
+        <input type="hidden" name="more" value="1">
+        <div class="stepper" role="group" aria-label="Servings of {{ recipe.title }}">
+          <button type="button" data-step="-1" aria-label="One serving less of {{ recipe.title }}">−</button>
+          <label>Servings<input id="servings-{{ recipe.id }}" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal" autocomplete="off" required data-keep></label>
+          <button type="button" data-step="1" aria-label="One serving more of {{ recipe.title }}">+</button>
+        </div>
+        <button class="primary" aria-label="Add {{ recipe.title }}">Add</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% else %}
+<p class="empty">Add <a href="{{ base }}/recipes">recipes</a> first, then plan them here.</p>
+{% endif %}
+{% endblock %}

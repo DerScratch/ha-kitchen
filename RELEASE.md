@@ -1,4 +1,5 @@
-# 0.7.1
+# 0.8.0
 
-- Stock opens grouped by category. Switch to **By place** to see it by stockroom.
-- The choice of your shopping list in Home Assistant is now in the **Settings** of Kitchen. The list you chose stays chosen.
+- A **Filter** button next to every search field, for example for cocktails with nothing missing. What you choose stays on while you go from page to page.
+- Recipes start with mains, sides and salads, and end with cocktails.
+- **Add Meals** on the Plan page opens a list of all recipes, where you set the servings with + and − and add several meals in a row.

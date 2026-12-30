@@ -44,6 +44,19 @@ remembers the new average weight. Recipes show both units.
 Because weights are averages, Kitchen asks you to check when the stock is at most 15 % too
 small, instead of calling it missing.
 
+## Search and filter
+
+Every list has a search field with a **Filter** button next to it. The button shows what you can
+choose from: the category and tags of recipes, or the category and place of items. **Nothing
+missing** shows the recipes that you have enough for, after what your meal plan needs. The stock
+can also be filtered by what to use soon, what is opened and what is low.
+
+Several values under one heading show everything that has any of them. Values under different
+headings narrow the list down, such as cocktails with nothing missing.
+
+What you choose stays on while you go from page to page, for example to switch between cocktails.
+It is shown below the search field. Tap it there to remove it.
+
 ## Stock
 
 The page shows only what is in stock. When something has run out, add it again on the page
@@ -58,6 +71,12 @@ own are grouped by the first of them, and items without tags are under **Other**
 **Count stock** lists every item by stockroom, for a quick check once a week. After
 cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
 and nothing changes until you confirm.
+
+## Recipes
+
+Recipes are grouped by category. Mains come first, then sides, salads, soups and starters.
+Desserts, sauces, drinks and cocktails come last, and your own categories in between. This works
+with the English and German names, such as Salad or Salat.
 
 ## Recipes with choices
 
@@ -81,8 +100,9 @@ Otherwise Kitchen asks you to check.
 
 ## Meal plan
 
-Add a meal on the **Plan** page, or with **Add to plan** in a recipe. It uses the servings of the
-recipe unless you enter others. You can change them at any time. For a recipe with choices, open
+Press **Add Meals** on the **Plan** page. Next to each recipe, set the servings with + and −, then
+press **Add**. You stay on the page, so you can add several. **Add to plan** in a recipe works too.
+You can change the servings at any time. For a recipe with choices, open
 the planned meal, pick, and press **Save to plan**. Until then, Kitchen picks what is in stock.
 
 Planned meals share your stock. If two meals need the same onions, only the first one counts
