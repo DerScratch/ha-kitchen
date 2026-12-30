@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- Stock only shows items that are in stock.
+- Start Home Assistant timers from recipe steps.
+
 ## 0.3.0
 
 - Follows the colors and dark mode of Home Assistant when the Material You theme is selected, including colors from Material You Utilities.
