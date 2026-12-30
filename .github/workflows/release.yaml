@@ -1,10 +1,12 @@
 name: Release
 
-# Publishing a GitHub release builds the image first. Only when Home Assistant can
-# download it does the last job raise the version, which offers the update to users.
+# Merging a new version in RELEASE.md builds the image first. Only when Home Assistant can
+# download it does the last job raise the version, which offers the update to users, and
+# create the GitHub release.
 on:
-  release:
-    types: [released]
+  push:
+    branches: [main]
+    paths: [RELEASE.md]
 
 permissions: {}
 
@@ -18,32 +20,31 @@ jobs:
   version:
     name: Check release
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: version
-        env:
-          TAG: ${{ github.event.release.tag_name }}
         run: |
-          version="${TAG#v}"
-          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The release tag '${TAG}' must look like v1.2.3"
-            exit 1
-          fi
+          version="$(python3 tools/read_release.py version RELEASE.md)"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
-      - name: Check that the release contains the latest main
-        # GitHub can tag the previous commit when a release is published within
-        # seconds of a merge. The release would then silently miss that merge.
-        run: |
-          main="$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" refs/heads/main | cut -f1)"
-          if [[ "${GITHUB_SHA}" != "${main}" ]]; then
-            echo "::error::The tag ${GITHUB_REF_NAME} points to ${GITHUB_SHA}, but main is at ${main}. Nothing was published. Delete the release and its tag, then publish it again."
-            exit 1
+          tag="$(git ls-remote origin "refs/tags/v${version}")"
+          if [[ -n "${tag}" ]]; then
+            echo "::notice::${version} is already released, so there is nothing to publish."
+            echo "publish=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "publish=true" >> "${GITHUB_OUTPUT}"
           fi
 
   image:
     name: Build image (${{ matrix.arch }})
     needs: version
+    if: needs.version.outputs.publish == 'true'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -112,11 +113,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-      - name: Raise the version
-        env:
-          NOTES: ${{ github.event.release.body }}
+          fetch-depth: 0
+      - name: Read the release notes
+        # Main can have moved on during the build, so read what was merged for this release.
         run: |
-          printf '%s' "${NOTES}" | python3 tools/set_version.py "${VERSION}"
+          git show "${GITHUB_SHA}:RELEASE.md" > "${RUNNER_TEMP}/RELEASE.md"
+          python3 tools/read_release.py notes "${RUNNER_TEMP}/RELEASE.md" > "${RUNNER_TEMP}/notes.md"
+      - name: Raise the version
+        run: |
+          python3 tools/set_version.py "${VERSION}" < "${RUNNER_TEMP}/notes.md"
           if git diff --quiet; then
             echo "The version is already ${VERSION}."
             exit 0
@@ -125,3 +130,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Release ${VERSION}"
           git push origin main
+      - name: Create the GitHub release
+        # This comes last: its tag marks the version as completely published.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${VERSION}" --target "${GITHUB_SHA}" --title "${VERSION}" \
+            --notes-file "${RUNNER_TEMP}/notes.md"
