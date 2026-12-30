@@ -102,8 +102,11 @@ Otherwise Kitchen asks you to check.
 
 Press **Add Meals** on the **Plan** page. Next to each recipe, set the servings with + and −, then
 press **Add**. You stay on the page, so you can add several. **Add to plan** in a recipe works too.
-You can change the servings at any time. For a recipe with choices, open
-the planned meal, pick, and press **Save to plan**. Until then, Kitchen picks what is in stock.
+You can change the servings at any time.
+
+If a recipe has choices, **Add** first asks for the options. What is in stock is selected already.
+The plan keeps your choice, and the shopping list only has what you picked. To change it later,
+open the planned meal, pick, and press **Save to plan**.
 
 Planned meals share your stock. If two meals need the same onions, only the first one counts
 them, and the second one shows them as missing. Recipes that are not planned also show what is

@@ -203,6 +203,24 @@ legend .muted { font-size: .875rem; font-weight: 400; }
 .stepper label { width: 4rem; padding-top: .125rem; color: var(--muted); font-size: .6875rem; line-height: 1.2; text-align: center; }
 .stepper input { min-height: 1.75rem; padding: 0; border: 0; background: none; font-size: 1rem; font-weight: 600; text-align: center; }
 
+dialog {
+  width: min(32rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 3rem);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--card);
+  color: var(--text);
+}
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+.choose { padding: 1rem; }
+.choose h2 { font-size: 1.25rem; }
+.choose h2 .muted { font-size: 1rem; font-weight: 400; }
+.choose .actions { flex-direction: row-reverse; justify-content: flex-start; }
+.choose .status { max-width: 6rem; } /* Leaves room for the names on a phone. */
+/* The buttons stay in view when a recipe has many options. */
+dialog .actions { position: sticky; bottom: 0; margin: 1rem -1rem -1rem; padding: .75rem 1rem; background: var(--card); }
+
 [data-tracking="estimate"] .not-estimate,
 [data-tracking]:not([data-tracking="staple"]) .only-staple { display: none; }
 
@@ -246,6 +264,7 @@ code { overflow-wrap: anywhere; }
   color: var(--md-sys-color-on-primary);
 }
 [data-material-you] section ::placeholder { color: var(--muted); opacity: .75; }
+[data-material-you] dialog { border-color: transparent; border-radius: 1.75rem; }
 [data-material-you] .attention { border-color: var(--warn-page); }
 [data-material-you] :is(button, .button, .stepper, nav a, .views a) { border-radius: 1.5rem; }
 [data-material-you] :is(nav a[aria-current], .views a[aria-current], .quick [aria-pressed="true"], .tags [aria-pressed="true"]) {

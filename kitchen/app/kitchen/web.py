@@ -518,11 +518,13 @@ def create_app(database: Database, version: str) -> Starlette:
             for name in list(recipes.options(recipe, choice)) or [""]
         ]
 
-    def view_recipe(db: Any, request: Request) -> View:
+    def view_recipe(db: Any, request: Request, new_meal: bool = False) -> View:
         original = recipes.get_recipe(db, request.path_params["recipe_id"])
         params = request.query_params
         meal_id = params.get("meal", "")
-        meal = plan.find(db, original.id, int(meal_id) if meal_id.isdecimal() else None)
+        meal = None
+        if not new_meal:
+            meal = plan.find(db, original.id, int(meal_id) if meal_id.isdecimal() else None)
         servings = number(params.get("servings", ""), "Servings")
         if servings is None and meal:
             servings = meal.recipe.servings
@@ -558,15 +560,25 @@ def create_app(database: Database, version: str) -> Starlette:
             )
         return rows
 
+    def ingredient_context(db: Any, view: View) -> dict[str, Any]:
+        """Return what ingredients.html shows."""
+        can_add = any(choice.pick == recipes.ANY for choice in view.whole.choices)
+        return {
+            "needs": by_item(recipes.needs(db, view.recipe, view.reserved)),
+            # What is not picked shows what there is of it.
+            "others": by_item(recipes.needs(db, view.whole, view.reserved)),
+            "choices": choice_rows(view.whole, view.recipe),
+            "items": catalog.items(db) if can_add else [],
+        }
+
+    def by_item(needs: list[recipes.Need]) -> dict[int, recipes.Need]:
+        return {need.item.id: need for need in needs}
+
     def recipe_page(request: Request) -> Response:
         with database.connect() as db:
             view = view_recipe(db, request)
             recipe = view.recipe
-            needs = {need.item.id: need for need in recipes.needs(db, recipe, view.reserved)}
-            # What is not picked shows what there is of it.
-            others = {need.item.id: need for need in recipes.needs(db, view.whole, view.reserved)}
-            can_add = any(choice.pick == recipes.ANY for choice in recipe.choices)
-            items = catalog.items(db) if can_add else []
+            ingredients = ingredient_context(db, view)
         return page(
             request,
             "recipe.html",
@@ -574,10 +586,7 @@ def create_app(database: Database, version: str) -> Starlette:
             original=view.original,
             meal=view.meal,
             changed=view.changed,
-            needs=needs,
-            others=others,
-            choices=choice_rows(view.whole, recipe),
-            items=items,
+            **ingredients,
             error=view.error,
             state=view.state(),
             query=view.query(),
@@ -745,7 +754,25 @@ def create_app(database: Database, version: str) -> Starlette:
             planned: dict[int, list[float]] = {}
             for meal in plan.meals(db):
                 planned.setdefault(meal.recipe.id, []).append(meal.recipe.servings)
-            return page(request, "add_meals.html", planned=planned, **recipe_groups(db))
+            return page(
+                request,
+                "add_meals.html",
+                planned=planned,
+                with_choices=recipes.with_choices(db),
+                **recipe_groups(db),
+            )
+
+    def choose_page(request: Request) -> Response:
+        """Let the person pick from the choices of a recipe before it is planned."""
+        with database.connect() as db:
+            view = view_recipe(db, request, new_meal=True)
+            return page(
+                request,
+                "choose.html",
+                recipe=view.recipe,
+                error=view.error,
+                **ingredient_context(db, view),
+            )
 
     async def plan_meal(request: Request) -> Response:
         form = await request.form()
@@ -755,7 +782,15 @@ def create_app(database: Database, version: str) -> Starlette:
         with database.connect() as db:
             recipe = recipes.get_recipe(db, int(recipe_id))
             servings = number(text(form, "servings"), "Servings")
-            plan.add(db, recipe.id, servings, read_picks(form, recipe))
+            picks = read_picks(form, recipe)
+            known, unknown = recipes.known_picks(db, recipe, picks)
+            if unknown or any(
+                known.get(choice.name) == [] and not choice.optional for choice in recipe.choices
+            ):
+                # The page says what is wrong with the picks.
+                fields = [(name, value) for name, value in form.multi_items() if name != "recipe"]
+                return go(request, f"/plan/add/{recipe.id}?{urlencode(fields)}")
+            plan.add(db, recipe.id, servings, picks)
         # On the page for it, people often add several meals.
         return go(request, "/plan/add" if "more" in form else "/plan")
 
@@ -896,6 +931,7 @@ def create_app(database: Database, version: str) -> Starlette:
             Route("/plan", plan_page),
             Route("/plan", plan_meal, methods=post),
             Route("/plan/add", add_meals_page),
+            Route("/plan/add/{recipe_id:int}", choose_page),
             Route("/plan/{meal_id:int}", change_meal, methods=post),
             Route("/shopping", shopping_page),
             Route("/shopping", update_shopping_list, methods=post),

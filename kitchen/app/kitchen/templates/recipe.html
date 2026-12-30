@@ -1,27 +1,9 @@
 {% extends "base.html" %}
 {% import "macros.html" as ui %}
+{% import "ingredients.html" as lines with context %}
 {% set section = "recipes" %}
 {% set scaled = recipe.servings != original.servings %}
 {% block title %}{{ recipe.title }}{% endblock %}
-{% macro quantity(line, need) %}
-<span class="quantity">{% if line.amount is not none %}{{ line.amount | amount }} {{ line.unit }}
-  {%- if other_unit(need.item, line) %}<small>{{ other_unit(need.item, line) }}</small>{% endif %}
-{% endif %}</span>
-{% endmacro %}
-{% macro item_link(line) %}
-<a href="{{ base }}/items/{{ line.item_id }}">{{ line.item }}</a>
-{% if line.note %}<span class="muted">{{ line.note }}</span>{% endif %}
-{% if line.optional %}<span class="muted">(optional)</span>{% endif %}
-{% endmacro %}
-{% macro status(need) %}
-<span class="status {{ need.status }}" title="{{ need.reason }}">
-  {{- {"enough": "In stock", "missing": "Missing", "check": "Check"}[need.status] -}}
-  {% if need.status != "enough" %}<small>{{ need.in_stock }}</small>{% endif %}
-</span>
-{% endmacro %}
-{% macro in_stock(line) %}
-<span class="status"><small>{{ others[line.item_id].in_stock }}</small></span>
-{% endmacro %}
 {% block main %}
 <header>
   <h1>{{ recipe.title }}</h1>
@@ -55,65 +37,15 @@
     <ul>
       {% for line in recipe.ingredients if not line.choice %}
       <li>
-        {{ quantity(line, needs[line.item_id]) }}
-        <div class="grow">{{ item_link(line) }}</div>
-        {{ status(needs[line.item_id]) }}
+        {{ lines.quantity(line, needs[line.item_id]) }}
+        <div class="grow">{{ lines.item_link(line) }}</div>
+        {{ lines.status(needs[line.item_id]) }}
       </li>
       {% else %}
       {% if not choices %}<li class="muted">No ingredients.</li>{% endif %}
       {% endfor %}
     </ul>
-    {% for row in choices %}
-    {% set choice = row.choice %}
-    {% set type = "radio" if choice.pick == "one" else "checkbox" %}
-    <fieldset>
-      <legend>{{ choice.name }}
-        <span class="muted">
-          {{- "pick one" if choice.pick == "one" else "pick any" }}
-          {%- if choice.amount is not none %}, {{ choice.amount | amount }} {{ choice.unit }} in total{% endif %}
-          {%- if choice.optional %}, optional{% endif -%}
-        </span>
-      </legend>
-      {% if not row.picked and not choice.optional %}<p class="error">Pick at least one.</p>{% endif %}
-      <ul>
-        {% if choice.optional and choice.pick == "one" %}
-        <li>
-          <span class="quantity"></span>
-          <label class="grow pick"><input type="radio" name="{{ row.field }}" value="" data-submit{% if not row.picked %} checked{% endif %}> None</label>
-        </li>
-        {% endif %}
-        {% for name, whole_lines in row.options.items() %}
-        {% set picked = name in row.picked %}
-        {% set lines = row.picked[name] if picked else whole_lines %}
-        {% set single = lines | length == 1 and lines[0].item == name %}
-        <li>
-          {% if single %}{{ quantity(lines[0], needs[lines[0].item_id] if picked else others[lines[0].item_id]) }}{% else %}<span class="quantity"></span>{% endif %}
-          <label class="grow pick">
-            <input type="{{ type }}" name="{{ row.field }}" value="{{ name }}" data-submit{% if picked %} checked{% endif %}>
-            <span>{{ name }}{% if single and lines[0].note %} <span class="muted">{{ lines[0].note }}</span>{% endif %}</span>
-          </label>
-          {% if single %}{{ status(needs[lines[0].item_id]) if picked else in_stock(lines[0]) }}{% endif %}
-        </li>
-        {% if not single %}
-        {% for line in lines %}
-        <li class="part">
-          {{ quantity(line, needs[line.item_id] if picked else others[line.item_id]) }}
-          <div class="grow">{{ item_link(line) }}</div>
-          {{ status(needs[line.item_id]) if picked else in_stock(line) }}
-        </li>
-        {% endfor %}
-        {% endif %}
-        {% endfor %}
-        {% if choice.pick == "any" %}
-        <li>
-          <span class="quantity"></span>
-          <input class="grow" name="{{ row.field }}" list="items" placeholder="Something else" aria-label="Something else for {{ choice.name }}" autocomplete="off" data-submit>
-        </li>
-        {% endif %}
-      </ul>
-    </fieldset>
-    {% endfor %}
-    {% if items %}<datalist id="items">{% for item in items %}<option value="{{ item.name }}">{% endfor %}</datalist>{% endif %}
+    {{ lines.choice_fields() }}
   </form>
 </section>
 
