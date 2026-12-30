@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- Staples track the opened package, for example "1 bottle + ¼ open". Turn on **Track what is left of the opened one** for each existing staple you want this for.
+- With a package size, recipes take exact amounts from the opened package and open the next one when it is used up.
+- Buy by weight, count in pieces: Kitchen suggests how many onions are in 1 kg, and learns the average weight when you correct it.
+- Recipes show pieces and weights together, and ask you to check when stock is only just short.
+- Stock can be grouped by category, such as vegetables, pasta or rice.
+- Suggests category tags when you edit an item.
+- Recipe timers have simpler names, so that you can ask Assist about them.
+- The database changes with this update. To go back to an older version, also restore a backup from before it.
+
 ## 0.4.0
 
 - Stock only shows items that are in stock.
