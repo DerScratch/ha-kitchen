@@ -17,7 +17,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import catalog, recipes, stock
+from . import catalog, recipes, stock, timers
 from .access import MCP_PATH, RestrictAccess
 from .assistant import create_server
 from .catalog import Item
@@ -41,6 +41,12 @@ def input_number(value: float | None) -> str:
     return f"{value:.3f}".rstrip("0").rstrip(".")
 
 
+def format_clock(seconds: int) -> str:
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
+
+
 def format_day(day: str) -> str:
     return f"{date.fromisoformat(day):%-d %b %Y}"
 
@@ -49,7 +55,12 @@ templates = Jinja2Templates(
     directory=HERE / "templates",
     context_processors=[lambda request: {"base": base_path(request)}],
 )
-templates.env.filters |= {"amount": format_amount, "number": input_number, "day": format_day}
+templates.env.filters |= {
+    "amount": format_amount,
+    "number": input_number,
+    "day": format_day,
+    "clock": format_clock,
+}
 templates.env.trim_blocks = True
 templates.env.lstrip_blocks = True
 
@@ -321,7 +332,47 @@ def create_app(database: Database, version: str) -> Starlette:
             original = recipes.get_recipe(db, request.path_params["recipe_id"])
             recipe = scaled_recipe(request, original)
             needs = {need.item.id: need for need in recipes.needs(db, recipe)}
-        return page(request, "recipe.html", recipe=recipe, original=original, needs=needs)
+        return page(
+            request,
+            "recipe.html",
+            recipe=recipe,
+            original=original,
+            needs=needs,
+            timers=step_timers(recipe),
+        )
+
+    def step_timers(recipe: Recipe) -> dict[int, timers.Timer]:
+        """Return the recipe's timers that are running, by step number."""
+        if not any(step.timer_minutes for step in recipe.steps):
+            return {}
+        try:
+            running = timers.running()
+        except KitchenError as error:
+            # The recipe must stay readable while Home Assistant restarts.
+            print(error, flush=True)
+            return {}
+        names = {
+            step: timers.timer_name(recipe.title, step) for step in range(1, len(recipe.steps) + 1)
+        }
+        return {step: running[name] for step, name in names.items() if name in running}
+
+    async def change_timer(request: Request) -> Response:
+        form = await request.form()
+        recipe_id, step = request.path_params["recipe_id"], request.path_params["step"]
+        with database.connect() as db:
+            recipe = recipes.get_recipe(db, recipe_id)
+        minutes = recipe.steps[step - 1].timer_minutes if 0 < step <= len(recipe.steps) else None
+        if minutes is None:
+            raise NotFoundError("This step has no timer. The recipe may have changed.")
+        name = timers.timer_name(recipe.title, step)
+        if "cancel" in form:
+            await asyncio.to_thread(timers.cancel, name)
+        else:
+            user_id = request.headers.get("X-Remote-User-Id", "")
+            await asyncio.to_thread(timers.start, name, minutes, user_id)
+        servings = number(text(form, "servings"), "Servings")
+        query = f"?servings={input_number(servings)}" if servings else ""
+        return go(request, f"/recipes/{recipe_id}{query}")
 
     async def edit_recipe(request: Request) -> Response:
         recipe_id = request.path_params.get("recipe_id")
@@ -451,6 +502,7 @@ def create_app(database: Database, version: str) -> Starlette:
             Route("/recipes/{recipe_id:int}", recipe_page),
             Route("/recipes/{recipe_id:int}/edit", edit_recipe, methods=both),
             Route("/recipes/{recipe_id:int}/delete", delete_recipe, methods=post),
+            Route("/recipes/{recipe_id:int}/steps/{step:int}/timer", change_timer, methods=post),
             Route("/recipes/{recipe_id:int}/cook", cook_page),
             Route("/recipes/{recipe_id:int}/cook", cook, methods=post),
             Route("/settings", settings_page),

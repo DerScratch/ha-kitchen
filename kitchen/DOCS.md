@@ -1,7 +1,7 @@
 # Kitchen
 
-A catalog of your groceries, what you have in stock, and your recipes. Meal planning,
-shopping and timers follow in later versions.
+A catalog of your groceries, what you have in stock, and your recipes. Meal planning and
+shopping follow in later versions.
 
 Open **Kitchen** from the app page, or turn on **Show in sidebar** there. There is
 nothing to configure and no separate login.
@@ -27,6 +27,17 @@ than the item, add a conversion to the item, such as 1 carton = 1000 ml or 1 pcs
 **Count stock** lists every item by stockroom, for a quick check once a week. After
 cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
 and nothing changes until you confirm.
+
+## Timers
+
+A recipe step with a time has a button that starts a timer. It is the same kind of timer that
+a voice assistant starts, so you can also ask Assist how much time is left, or pause it.
+
+When it finishes, Home Assistant notifies the phone of the person who started it. This needs
+the Home Assistant app on that phone, and the phone selected for you in **Settings > People**.
+On Android, choose the sound under **Timers** in the notification settings of the app.
+
+A restart of Home Assistant ends all running timers without a notification.
 
 ## Colors
 

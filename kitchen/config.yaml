@@ -14,6 +14,8 @@ ingress: true
 # Home Assistant offers to add the app's AI tools. See app/kitchen/discovery.py.
 discovery:
   - mcp
+# Starts the timers of recipes. See app/kitchen/timers.py.
+homeassistant_api: true
 panel_icon: mdi:silverware-fork-knife
 # Stop the app during a backup so the database file is copied in a consistent state.
 backup: cold
