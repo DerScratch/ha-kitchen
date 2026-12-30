@@ -75,11 +75,34 @@ document.addEventListener("submit", async (event) => {
     location.reload();
     return;
   }
+  countDown();
   const search = document.querySelector("[data-search]");
   if (search) search.value = searchText;
   applySearch();
   if (label) document.querySelector(`button[aria-label="${CSS.escape(label)}"]`)?.focus();
 });
+
+// Show the time left on running timers. Home Assistant keeps the timers themselves.
+function countDown() {
+  for (const element of document.querySelectorAll("[data-seconds-left]")) {
+    element.dataset.endsAt ??= Date.now() + element.dataset.secondsLeft * 1000;
+    const seconds = Math.round((element.dataset.endsAt - Date.now()) / 1000);
+    if (seconds <= 0) {
+      element.textContent = "Finished";
+      element.removeAttribute("data-seconds-left");
+      element.closest("form").querySelector("button").hidden = true;
+      continue;
+    }
+    const pad = (number) => String(number).padStart(2, "0");
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    element.textContent = hours
+      ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}`
+      : `${minutes}:${pad(seconds % 60)}`;
+  }
+}
+countDown();
+setInterval(countDown, 1000);
 
 // Going back shows the page as it was left, including the mark that it was sent.
 addEventListener("pageshow", () => {

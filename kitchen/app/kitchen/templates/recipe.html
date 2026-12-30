@@ -47,7 +47,21 @@
   <h2>Steps</h2>
   <ol>
     {% for step in recipe.steps %}
-    <li>{{ step.text }}{% if step.timer_minutes %} <span class="chip">{{ step.timer_minutes | amount }} min</span>{% endif %}</li>
+    <li>{{ step.text }}
+      {%- if step.timer_minutes %}
+      {% set timer = timers[loop.index] %}
+      <form class="timer" method="post" action="{{ base }}/recipes/{{ recipe.id }}/steps/{{ loop.index }}/timer" data-inline>
+        {% if scaled %}<input type="hidden" name="servings" value="{{ recipe.servings | number }}">{% endif %}
+        {% if timer %}
+        <span class="countdown" role="timer"{% if not timer.paused %} data-seconds-left="{{ timer.seconds_left }}"{% endif %}>{{ timer.seconds_left | clock }}</span>
+        {% if timer.paused %}<span class="muted">Paused</span>{% endif %}
+        <button name="cancel" value="1" aria-label="Cancel timer of step {{ loop.index }}">Cancel timer</button>
+        {% else %}
+        <button aria-label="Start timer of step {{ loop.index }}, {{ step.timer_minutes | amount }} minutes">Start {{ step.timer_minutes | amount }} min timer</button>
+        {% endif %}
+      </form>
+      {%- endif -%}
+    </li>
     {% endfor %}
   </ol>
 </section>
