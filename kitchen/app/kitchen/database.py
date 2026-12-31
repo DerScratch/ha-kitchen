@@ -148,6 +148,12 @@ MIGRATIONS: list[tuple[str, ...]] = [
         # Whether somebody has said where the item belongs. Otherwise its stockroom is a guess.
         "ALTER TABLE item ADD COLUMN has_stockroom INTEGER NOT NULL DEFAULT 1",
     ),
+    (
+        "ALTER TABLE stock ADD COLUMN cooked_on TEXT",
+        # The item that cooked servings of the recipe are stored as.
+        """ALTER TABLE recipe ADD COLUMN cooked_item_id INTEGER
+            REFERENCES item ON DELETE SET NULL""",
+    ),
 ]
 
 

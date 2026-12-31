@@ -19,6 +19,18 @@
 {% endfor %}
 {% endmacro %}
 
+{# Servings with buttons to change them by one. "attributes" are those of the input: with
+   data-submit, the form is sent a moment after the last tap, and with data-zero, 0 is possible.
+   "of" tells screen readers what the servings are of. #}
+{% macro stepper(id, value, of="", name="servings", label="Servings", attributes="") %}
+{% set of = " of " ~ of if of else "" %}
+<div class="stepper" role="group" aria-label="{{ label }}{{ of }}">
+  <button type="button" data-step="-1" aria-label="One serving less{{ of }}">−</button>
+  <label>{{ label }}<input id="{{ id }}" name="{{ name }}" value="{{ value }}" inputmode="decimal" autocomplete="off" {{ attributes }}></label>
+  <button type="button" data-step="1" aria-label="One serving more{{ of }}">+</button>
+</div>
+{% endmacro %}
+
 {# "page" names the filters, which stay until they are removed. "filters" has the values to
    choose from by heading. Rows have theirs in data-filters. #}
 {% macro search(label, page, filters) %}
@@ -43,5 +55,6 @@
   {{- "Expired" if row.expired else "Expires" }} {{ row.expires_on | day -}}
 </span>
 {% endif %}
+{% if row.cooked_on %}<span class="chip">Cooked {{ row.cooked_on | day }}</span>{% endif %}
 {% if row.opened_on %}<span class="chip">Opened {{ row.opened_on | day }}</span>{% endif %}
 {% endmacro %}

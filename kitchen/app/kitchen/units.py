@@ -27,7 +27,11 @@ STANDARD_UNITS: dict[str, tuple[str, float]] = {
     "fl oz": ("ml", 29.5735),
 }
 
+# What cooked meals are counted in
+SERVINGS = "servings"
+
 ALIASES = {
+    "serving": SERVINGS,
     "gram": "g",
     "grams": "g",
     "gramm": "g",

@@ -583,10 +583,10 @@ def _needs(
 
 def use_amount(need: Need) -> tuple[float | None, str]:
     """Return what cooking uses, for packages in g or ml if their size is known."""
-    return _in_use_unit(need.item, need.amount)
+    return in_use_unit(need.item, need.amount)
 
 
-def _in_use_unit(item: Item, amount: float | None) -> tuple[float | None, str]:
+def in_use_unit(item: Item, amount: float | None) -> tuple[float | None, str]:
     if item.has_opened and (size := stock.package_size(item)):
         return amount and amount * size[0], size[1]
     return amount, item.unit
@@ -618,7 +618,7 @@ def _need(db: Connection, item: Item, lines: list[Ingredient], reserved: float) 
     text = stock.summary(db, item)
     if reserved and in_stock:
         in_stock = max(0, in_stock - reserved)
-        planned, unit = _in_use_unit(item, reserved)
+        planned, unit = in_use_unit(item, reserved)
         text += f", {format_amount(planned)} {unit} planned"
     if item.has_opened:
         return _package_need(item, lines, in_stock, text, optional)

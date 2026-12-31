@@ -23,6 +23,7 @@ TRACKING_MODES = (STAPLE, MEASURED, ESTIMATE)
 # The Stock page groups items by these tags, in this order. An item with several of them is
 # in the first group.
 CATEGORIES = {
+    "cooked": "Cooked",
     "vegetable": "Vegetables",
     "fruit": "Fruit",
     "meat": "Meat",

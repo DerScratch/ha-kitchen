@@ -28,11 +28,7 @@
         <input type="hidden" name="recipe" value="{{ recipe.id }}">
         <input type="hidden" name="more" value="1">
       {% endif %}
-        <div class="stepper" role="group" aria-label="Servings of {{ recipe.title }}">
-          <button type="button" data-step="-1" aria-label="One serving less of {{ recipe.title }}">−</button>
-          <label>Servings<input id="servings-{{ recipe.id }}" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal" autocomplete="off" required data-keep></label>
-          <button type="button" data-step="1" aria-label="One serving more of {{ recipe.title }}">+</button>
-        </div>
+        {{ ui.stepper("servings-" ~ recipe.id, recipe.servings | number, recipe.title, attributes="required data-keep") }}
         <button class="primary" aria-label="Add {{ recipe.title }}">Add</button>
       </form>
     </li>

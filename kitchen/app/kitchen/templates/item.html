@@ -50,6 +50,9 @@
     <label>Opened<input type="date" name="opened_on" value="{{ entry.opened_on or '' }}"></label>
     {% endif %}
     {% endif %}
+    {% if entry.cooked_on %}
+    <label>Cooked<input type="date" name="cooked_on" value="{{ entry.cooked_on }}"></label>
+    {% endif %}
     <div class="actions">
       <button>Save</button>
       <button name="delete" value="1" class="danger">Remove</button>

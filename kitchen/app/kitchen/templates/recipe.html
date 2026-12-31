@@ -30,8 +30,8 @@
   <form action="{{ base }}/recipes/{{ recipe.id }}" data-inline>
     {% if meal %}<input type="hidden" name="meal" value="{{ meal.id }}">{% endif %}
     <div class="servings">
-      <label>Servings <input class="number" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal"></label>
-      <button>Scale</button>
+      {{ ui.stepper("servings", recipe.servings | number, attributes="data-submit") }}
+      <button hidden>Update</button>{# What Enter presses #}
       {% if scaled %}<a href="{{ base }}/recipes/{{ recipe.id }}{{ unscaled_query }}">Back to {{ original.servings | amount }}</a>{% endif %}
     </div>
     <ul>

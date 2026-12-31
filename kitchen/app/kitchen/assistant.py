@@ -11,7 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import Tool, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, plan, put_away, recipes, shopping, stock
+from . import catalog, cooked, plan, put_away, recipes, shopping, stock
 from .database import Database
 from .errors import KitchenError
 from .units import STANDARD_UNITS, Conversion, format_amount, normalize_unit
@@ -62,7 +62,8 @@ the pieces: Kitchen then learns the average weight.
 
 Never take ingredients out of stock on your own. After the user has cooked, propose the
 changes from check_recipe and call change_stock once they confirm. If the meal was planned,
-then also tick it off with change_meal.
+then also tick it off with change_meal. If they want to keep cooked servings, such as leftovers or
+a sauce, put them into the stock with store_cooked.
 
 The meal plan lists what the user wants to cook, without dates. Planned meals share the stock:
 what one needs does not count for the later ones. update_shopping_list puts what they lack on
@@ -664,6 +665,7 @@ def create_server(database: Database, version: str) -> MCPServer:
                         "expires_on": row["expires_on"],
                         "expired": row["expired"],
                         "opened_on": row["opened_on"],
+                        "cooked_on": row["cooked_on"],
                     }
                     for row in stock.overview(db)
                     if (not stockroom or row["stockroom"].casefold() == stockroom.casefold())
@@ -671,6 +673,25 @@ def create_server(database: Database, version: str) -> MCPServer:
                     and (not attention_only or row["low"] or row["expires_soon"])
                 ]
             }
+
+    @tool(CREATE)
+    def store_cooked(
+        recipe_id: int,
+        servings: float,
+        stockroom: Annotated[
+            str | None, Field(description="Where it was stored last time, or the fridge")
+        ] = None,
+        cooked_on: Annotated[str | None, Field(description="As 2026-12-31, or today")] = None,
+        expires_on: Annotated[str | None, Field(description="As 2026-12-31")] = None,
+    ) -> dict[str, Any]:
+        """Put cooked servings of a recipe into the stock.
+
+        They get an item of their own in the catalog. This takes no ingredients out of stock.
+        """
+        with database.connect() as db:
+            recipe = recipes.get_recipe(db, recipe_id)
+            item = cooked.store(db, recipe, servings, stockroom, cooked_on, expires_on)
+            return {"item": item.name, "in_stock": stock.summary(db, item)}
 
     @tool(CHANGE)
     def change_stock(changes: list[StockChange]) -> dict[str, Any]:
