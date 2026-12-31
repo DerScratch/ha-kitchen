@@ -84,6 +84,11 @@ Kitchen adds an item with the name of the recipe, counted in servings. If you ca
 something with that name, the item is called "BBQ Sauce (cooked)", for example. The stock shows
 these items under **Cooked**, and uses the oldest servings first.
 
+Kitchen fills in the expiry date if the recipe says how long it keeps. Enter that under **Keeps
+(days)** when you edit a recipe. Count the days in the fridge, for what you store: the sauce or
+meat, not rice or pasta that you cook fresh. The first stockroom in the **Settings** counts as the
+fridge. For any other, such as the freezer, choose the date yourself.
+
 ## Recipes
 
 Recipes are grouped by category. Mains come first, then sides, salads, soups and starters.

@@ -1,6 +1,6 @@
 """Cooked servings that go into the stock, as an item that belongs to the recipe."""
 
-from datetime import date
+from datetime import date, timedelta
 from sqlite3 import Connection
 
 from . import catalog, stock
@@ -37,9 +37,25 @@ def store(
     return item
 
 
+def fridge(db: Connection) -> str:
+    """Return the stockroom that the days a recipe keeps are for: the first one."""
+    return catalog.stockrooms(db)[0]["name"]
+
+
 def usual_stockroom(db: Connection, item: Item | None) -> str:
-    """Return where servings go if nobody says it: the first stockroom is the fridge."""
-    return item.stockroom if item else catalog.stockrooms(db)[0]["name"]
+    """Return where servings go if nobody says it."""
+    return item.stockroom if item else fridge(db)
+
+
+def expiry(
+    db: Connection, recipe: Recipe, stockroom: str | None = None, cooked_on: str | None = None
+) -> str | None:
+    """Return until when servings last, if the recipe says it. In a freezer, nobody knows."""
+    room = stockroom or usual_stockroom(db, find_item(db, recipe))
+    if not recipe.keeps_days or catalog.name_key(room) != catalog.name_key(fridge(db)):
+        return None
+    day = date.fromisoformat(stock.parse_date(cooked_on) or date.today().isoformat())
+    return (day + timedelta(days=recipe.keeps_days)).isoformat()
 
 
 def _create_item(db: Connection, recipe: Recipe, stockroom: str | None) -> Item:

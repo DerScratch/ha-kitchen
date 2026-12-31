@@ -12,6 +12,7 @@
 {% if recipe.description %}<p class="description">{{ recipe.description }}</p>{% endif %}
 <p>
   {% if recipe.category %}<span class="chip">{{ recipe.category }}</span>{% endif %}
+  {% if recipe.keeps_days %}<span class="chip">Keeps {{ recipe.keeps_days }} {{ "day" if recipe.keeps_days == 1 else "days" }}</span>{% endif %}
   {% for tag in recipe.tags %}<span class="chip">{{ tag }}</span>{% endfor %}
 </p>
 

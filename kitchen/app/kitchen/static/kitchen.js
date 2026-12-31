@@ -112,6 +112,19 @@ function showAll() {
   document.querySelector("[data-with-servings]").hidden = !Number(stored.value.replace(",", "."));
 }
 
+// Suggest until when cooked servings last. A date that the person chose stays.
+function suggestExpiry(form) {
+  const input = form.elements.expires_on;
+  if (!input?.dataset.keeps || "typed" in input.dataset) return;
+  const day = new Date(form.elements.cooked_on.value); // Midnight in UTC
+  if (form.elements.store_stockroom.value !== input.dataset.fridge || Number.isNaN(+day)) {
+    input.value = "";
+    return;
+  }
+  day.setUTCDate(day.getUTCDate() + Number(input.dataset.keeps));
+  input.value = day.toISOString().slice(0, 10);
+}
+
 // Send the servings a moment after the last tap on + or −, so that several taps count as one.
 const stepped = new Map(); // The new values by id of the input, because sending replaces it
 let stepTimer;
@@ -348,6 +361,10 @@ function countPurchases() {
 countPurchases();
 
 document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-keeps]")) event.target.dataset.typed = "";
+  if (event.target.matches("[name=cooked_on], [name=store_stockroom]")) {
+    suggestExpiry(event.target.form);
+  }
   if (event.target.matches(".purchase [name=item]")) {
     showItem(event.target.closest(".purchase"), event.target.value);
   }

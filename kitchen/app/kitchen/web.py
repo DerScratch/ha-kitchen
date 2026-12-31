@@ -111,6 +111,15 @@ def number(value: str, what: str) -> float | None:
         raise KitchenError(f"{what}: '{value}' is not a number.") from None
 
 
+def whole_number(value: str, what: str) -> int | None:
+    result = number(value, what)
+    if result is None:
+        return None
+    if not result.is_integer():
+        raise KitchenError(f"{what}: '{value}' is not a whole number.")
+    return int(result)
+
+
 def required_number(value: str, what: str) -> float:
     result = number(value, what)
     if result is None:
@@ -175,6 +184,7 @@ def recipe_from_form(form: FormData, recipe_id: int | None) -> Recipe:
         category=text(form, "category"),
         servings=required_number(text(form, "servings"), "Servings"),
         source=text(form, "source"),
+        keeps_days=whole_number(text(form, "keeps_days"), "Keeps (days)"),
         tags=text(form, "tags").split(","),
         ingredients=[
             Ingredient(name, number(amount, name), unit, note, bool(optional), choice, option)
@@ -692,6 +702,8 @@ def create_app(database: Database, version: str) -> Starlette:
             totals = {need.item.id: stock.total(db, need.item.id) for need in needs}
             cooked_item = cooked.find_item(db, view.recipe)
             room = cooked.usual_stockroom(db, cooked_item)
+            fridge = cooked.fridge(db)
+            expires_on = cooked.expiry(db, view.recipe, room)
             rooms = [room["name"] for room in catalog.stockrooms(db)]
         return page(
             request,
@@ -707,6 +719,8 @@ def create_app(database: Database, version: str) -> Starlette:
             cooked_item=cooked_item,
             room=room,
             rooms=rooms,
+            fridge=fridge,
+            expires_on=expires_on,
             today=date.today().isoformat(),
             levels=stock.LEVELS,
             picked=picked_options(view.recipe),

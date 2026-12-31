@@ -52,6 +52,8 @@ CATEGORY_ORDER = (
 )
 NO_CATEGORY = "No category"
 
+MAX_KEEPS_DAYS = 3650
+
 # How many options of a choice can be picked
 ONE = "one"
 ANY = "any"
@@ -100,6 +102,8 @@ class Recipe:
     description: str = ""
     category: str = ""
     source: str = ""
+    # How long it lasts in the fridge after cooking. Sides such as rice are cooked fresh.
+    keeps_days: int | None = None
     tags: list[str] = field(default_factory=list)
     ingredients: list[Ingredient] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
@@ -171,6 +175,7 @@ def get_recipe(db: Connection, recipe_id: int) -> Recipe:
         category=row["category"],
         servings=row["servings"],
         source=row["source"],
+        keeps_days=row["keeps_days"],
         tags=[
             tag["tag"]
             for tag in db.execute(
@@ -237,6 +242,8 @@ def save_recipe(db: Connection, recipe: Recipe) -> int:
         raise KitchenError(f"There already is a recipe '{title}' (id {other['id']}).")
     if check_amount(recipe.servings, "Servings") == 0:
         raise KitchenError("Servings must be more than 0.")
+    if recipe.keeps_days is not None and not 1 <= recipe.keeps_days <= MAX_KEEPS_DAYS:
+        raise KitchenError(f"A recipe keeps for 1 to {MAX_KEEPS_DAYS} days, or leave it empty.")
     if unknown := unknown_items(db, recipe):
         raise KitchenError(unknown_items_message(db, unknown))
 
@@ -284,18 +291,19 @@ def save_recipe(db: Connection, recipe: Recipe) -> int:
         " ".join(recipe.category.split()),
         recipe.servings,
         recipe.source.strip(),
+        recipe.keeps_days,
     )
     if recipe.id is None:
         recipe_id = db.execute(
-            """INSERT INTO recipe (key, title, description, category, servings, source)
-            VALUES (?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO recipe (key, title, description, category, servings, source, keeps_days)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
             values,
         ).lastrowid
     else:
         recipe_id = recipe.id
         changed = db.execute(
             """UPDATE recipe SET key = ?, title = ?, description = ?, category = ?, servings = ?,
-            source = ? WHERE id = ?""",
+            source = ?, keeps_days = ? WHERE id = ?""",
             (*values, recipe_id),
         ).rowcount
         if not changed:

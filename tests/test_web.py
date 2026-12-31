@@ -1,4 +1,5 @@
 import re
+from datetime import date, timedelta
 from urllib.parse import urlencode
 
 import pytest
@@ -127,6 +128,16 @@ def test_cooking_can_use_everything_and_store_servings(client, database, onion):
 
     wrong = client.post("/recipes/1/cook", data={**store, "cooked_on": "yesterday"})
     assert wrong.status_code == 400
+
+
+def test_recipe_suggests_the_expiry_date(client, onion):
+    assert client.post("/recipes/new", data=recipe_form(keeps_days="1,5")).status_code == 400
+    client.post("/recipes/new", data=recipe_form(keeps_days="4"))
+    assert 'name="keeps_days" value="4"' in client.get("/recipes/1/edit").text
+    assert "Keeps 4 days" in client.get("/recipes/1").text
+    expires_on = date.today() + timedelta(days=4)
+    page = client.get("/recipes/1/cook").text
+    assert f'name="expires_on" value="{expires_on}" data-keeps="4" data-fridge="Fridge"' in page
 
 
 def test_count_changes_only_corrected_rows(client, onion):
