@@ -55,7 +55,10 @@
     <div class="fields" data-with-servings>
       <label>Stockroom<select name="store_stockroom">{{ ui.options(rooms, room) }}</select></label>
       <label>Cooked on<input type="date" name="cooked_on" value="{{ today }}"></label>
-      <label>Expires (optional)<input type="date" name="expires_on"></label>
+      <label>Expires (optional)<input type="date" name="expires_on" value="{{ expires_on or '' }}"{% if recipe.keeps_days %} data-keeps="{{ recipe.keeps_days }}" data-fridge="{{ fridge }}"{% endif %}></label>
+      {% if recipe.keeps_days %}
+      <p class="muted wide">Keeps for {{ recipe.keeps_days }} {{ "day" if recipe.keeps_days == 1 else "days" }} in {{ fridge }}. For another stockroom, choose the date yourself.</p>
+      {% endif %}
     </div>
   </section>
   <div class="actions">

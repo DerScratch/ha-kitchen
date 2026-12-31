@@ -176,6 +176,12 @@ class StepInput(Input):
     ] = ""
 
 
+KEEPS_DAYS = (
+    "Days that cooked servings last in the fridge. Judge by the sauce or meat: sides such as "
+    "rice and pasta are cooked fresh. Leave out for drinks and what can't be stored"
+)
+
+
 class RecipeInput(Input):
     title: str
     servings: float
@@ -186,6 +192,7 @@ class RecipeInput(Input):
     category: Annotated[str, Field(description="Such as Main, Soup, Dessert or Cocktail")] = ""
     tags: list[str] = []
     source: Annotated[str, Field(description="Link or book the recipe comes from")] = ""
+    keeps_days: Annotated[int | None, Field(description=KEEPS_DAYS)] = None
 
 
 class RecipeChanges(Input):
@@ -202,6 +209,7 @@ class RecipeChanges(Input):
     category: str | None = None
     tags: list[str] | None = None
     source: str | None = None
+    keeps_days: Annotated[int | None, Field(description=KEEPS_DAYS)] = None
 
 
 class StockChange(Input):
@@ -682,7 +690,13 @@ def create_server(database: Database, version: str) -> MCPServer:
             str | None, Field(description="Where it was stored last time, or the fridge")
         ] = None,
         cooked_on: Annotated[str | None, Field(description="As 2026-12-31, or today")] = None,
-        expires_on: Annotated[str | None, Field(description="As 2026-12-31")] = None,
+        expires_on: Annotated[
+            str | None,
+            Field(
+                description="As 2026-12-31. If left out, it follows from the recipe's keeps_days, "
+                "but only in the fridge"
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Put cooked servings of a recipe into the stock.
 
@@ -690,8 +704,13 @@ def create_server(database: Database, version: str) -> MCPServer:
         """
         with database.connect() as db:
             recipe = recipes.get_recipe(db, recipe_id)
+            expires_on = expires_on or cooked.expiry(db, recipe, stockroom, cooked_on)
             item = cooked.store(db, recipe, servings, stockroom, cooked_on, expires_on)
-            return {"item": item.name, "in_stock": stock.summary(db, item)}
+            return {
+                "item": item.name,
+                "in_stock": stock.summary(db, item),
+                "expires_on": expires_on,
+            }
 
     @tool(CHANGE)
     def change_stock(changes: list[StockChange]) -> dict[str, Any]:
@@ -888,6 +907,7 @@ def recipe_data(recipe: recipes.Recipe) -> dict[str, Any]:
         "tags": recipe.tags,
         "servings": recipe.servings,
         "source": recipe.source,
+        "keeps_days": recipe.keeps_days,
         "ingredients": [
             {
                 "item": line.item,

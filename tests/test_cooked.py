@@ -1,7 +1,10 @@
 from datetime import date
 
+import pytest
+
 from kitchen import catalog, cooked, recipes, stock
 from kitchen.catalog import Item, save_item
+from kitchen.errors import KitchenError
 from kitchen.recipes import Ingredient, Recipe
 
 
@@ -42,6 +45,20 @@ def test_days_are_kept_apart_and_the_oldest_is_used_first(db):
     assert found == [(1, "2026-12-29"), (3, "2026-12-31")]
     stock.use(db, item, 3)
     assert stock.summary(db, item) == "1 serving"
+
+
+def test_expiry_follows_from_the_recipe_in_the_fridge_only(db):
+    recipe = add_recipe(db, "Curry")
+    assert cooked.expiry(db, recipe) is None
+    recipe.keeps_days = 3
+    recipes.save_recipe(db, recipe)
+    recipe = recipes.get_recipe(db, recipe.id)
+    assert cooked.expiry(db, recipe, cooked_on="2026-12-30") == "2027-01-02"
+    assert cooked.expiry(db, recipe, "Freezer") is None
+
+    recipe.keeps_days = 0
+    with pytest.raises(KitchenError):
+        recipes.save_recipe(db, recipe)
 
 
 def test_bought_items_with_the_same_name_stay_separate(db):

@@ -154,6 +154,10 @@ MIGRATIONS: list[tuple[str, ...]] = [
         """ALTER TABLE recipe ADD COLUMN cooked_item_id INTEGER
             REFERENCES item ON DELETE SET NULL""",
     ),
+    (
+        # In the fridge, without what is cooked fresh for it
+        "ALTER TABLE recipe ADD COLUMN keeps_days INTEGER CHECK (keeps_days > 0)",
+    ),
 ]
 
 

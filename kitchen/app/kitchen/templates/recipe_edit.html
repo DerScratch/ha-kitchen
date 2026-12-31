@@ -75,6 +75,7 @@
     <label class="wide">Title<input name="title" value="{{ recipe.title if recipe }}" maxlength="100" required></label>
     <label class="wide">Description<textarea name="description" rows="2">{{ recipe.description if recipe }}</textarea></label>
     {{ ui.stepper("servings", recipe.servings | number if recipe else "", attributes="required") }}
+    <label>Keeps (days)<input name="keeps_days" value="{{ recipe.keeps_days or '' if recipe }}" inputmode="numeric" autocomplete="off" placeholder="In the fridge"></label>
     <label>Category<input name="category" value="{{ recipe.category if recipe }}" list="categories" placeholder="Main, Dessert, Cocktail"></label>
     <label>Tags<input name="tags" value="{{ recipe.tags | join(', ') if recipe }}" placeholder="Separate with commas" autocapitalize="none"></label>
     <label>Source<input name="source" value="{{ recipe.source if recipe }}" placeholder="Link or book"></label>
