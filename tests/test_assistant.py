@@ -289,3 +289,58 @@ def test_planned_picks_and_days_can_be_removed(call):
     assert call("change_meal", meal_id=1, action="update", picks=[])["picked"] == []
     assert call("update_recipe", recipe_id=1, changes={"title": "Beef"})["keeps_days"] == 3
     assert call("update_recipe", recipe_id=1, changes={"keeps_days": 0})["keeps_days"] is None
+
+
+def test_move_stock_and_correct_expiry_dates(call):
+    pasta = {"name": "Pasta", "stockroom": "Pantry", "tracking": "staple", "unit": "pack"}
+    call("create_items", items=[*ITEMS, pasta])
+    recipe = {"title": "Chili", "servings": 8, "ingredients": [{"item": "Onion"}], "steps": []}
+    call("create_recipe", recipe={**recipe, "keeps_days": 3})
+    call("store_cooked", recipe_id=1, servings=8, cooked_on="2026-12-30")
+    batch = call("get_stock", tag="cooked")["stock"][0]["batches"][0]
+    dates = {"expires_on": "2027-01-02", "cooked_on": "2026-12-30"}
+    assert batch == {"batch_id": batch["batch_id"], "in_stock": "8 servings", **dates}
+
+    def change(**fields):
+        result = call("change_batches", changes=[{"batch_id": batch["batch_id"], **fields}])
+        if isinstance(result, str):
+            return result
+        return [
+            (line["stockroom"], line["in_stock"], line.get("expires_on"))
+            for line in result["changed"][0]["batches"]
+        ]
+
+    assert "only 8 servings" in change(amount=9, stockroom="Freezer")
+    assert "needs a stockroom" in change(amount=2)
+    assert "not a date" in change(expires_on="tomorrow")
+    fridge = ("Fridge", "4 servings", "2027-01-02")
+    freezer = ("Freezer", "4 servings", None)
+    assert change(amount=4, stockroom="freezer", expires_on="") == [fridge, freezer]
+    assert change(expires_on="2027-01-04") == [("Fridge", "4 servings", "2027-01-04"), freezer]
+    # The rest joins what is in the freezer already, and keeps the day it was cooked.
+    assert change(stockroom="Freezer", expires_on="") == [("Freezer", "8 servings", None)]
+    assert call("get_stock", tag="cooked")["stock"][0]["cooked_on"] == "2026-12-30"
+    assert "no longer exists" in change(stockroom="Fridge")
+
+    call(
+        "change_stock",
+        changes=[
+            {"item": "Rice", "action": "set", "level": "low"},
+            {"item": "Pasta", "action": "add", "amount": 2},
+            {"item": "Pasta", "action": "open"},
+        ],
+    )
+    batches = {row["item"]: row["batches"] for row in call("get_stock")["stock"]}
+    opened, closed = [line["batch_id"] for line in batches["Pasta"]]
+    rice = batches["Rice"][0]["batch_id"]
+    # One mistake undoes all changes.
+    moves = [{"batch_id": number, "stockroom": "Fridge"} for number in (rice, opened)]
+    wrong = {"batch_id": opened, "stockroom": "Fridge", "amount": 0.5}
+    assert "as a whole" in call("change_batches", changes=[moves[0], wrong])
+    assert call("get_stock", stockroom="Pantry")["stock"][1]["item"] == "Rice"
+    moved = call("change_batches", changes=moves)["changed"]
+    assert moved[0]["batches"] == [{"stockroom": "Fridge", "batch_id": rice, "in_stock": "low"}]
+    assert [line["stockroom"] for line in moved[1]["batches"]] == ["Fridge", "Pantry"]
+    assert "whole closed packages" in call(
+        "change_batches", changes=[{"batch_id": closed, "stockroom": "Fridge", "amount": 0.5}]
+    )

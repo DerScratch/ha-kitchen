@@ -229,7 +229,7 @@ def test_mcp_server_needs_the_key_from_every_client(app, database):
         headers["Authorization"] = f"Bearer {database.access_key()}"
         response = core.post("/mcp", json=message, headers=headers)
         assert response.status_code == 200
-        assert len(response.json()["result"]["tools"]) == 20
+        assert len(response.json()["result"]["tools"]) == 21
 
 
 def test_opened_package_on_every_page(client, database):

@@ -69,6 +69,9 @@ changes from check_recipe and call change_stock once they confirm. If the meal w
 then also tick it off with change_meal. If they want to keep cooked servings, such as leftovers or
 a sauce, put them into the stock with store_cooked.
 
+If the user moves stock, such as leftovers to the freezer, or corrects an expiry date, use
+change_batches. The old date rarely fits after freezing: ask for a new one, or remove it.
+
 The meal plan lists what the user wants to cook, without dates. Planned meals share the stock:
 what one needs does not count for the later ones. update_shopping_list puts what they lack on
 the user's shopping list in Home Assistant. Tell the user first what you would add.
@@ -240,6 +243,19 @@ class StockChange(Input):
         str | None, Field(description="Only if it differs from the item's stockroom")
     ] = None
     expires_on: Annotated[str | None, Field(description="With add, as 2026-12-31")] = None
+
+
+class BatchChange(Input):
+    batch_id: Annotated[int, Field(description="From get_stock")]
+    stockroom: Annotated[str | None, Field(description="Where it is now")] = None
+    expires_on: Annotated[
+        str | None, Field(description="As 2026-12-31. Empty text removes the date")
+    ] = None
+    amount: Annotated[
+        float | None,
+        Field(description="Only if a part of the batch changes, such as 4 of 8 servings"),
+    ] = None
+    unit: Annotated[str | None, Field(description="The item's own unit if left out")] = None
 
 
 class PurchaseInput(Input):
@@ -704,11 +720,16 @@ def create_server(database: Database, version: str) -> MCPServer:
     ) -> dict[str, Any]:
         """List what is in stock.
 
-        attention_only returns what is low, has run out, has expired or expires soon.
+        attention_only returns what is low, has run out, has expired or expires soon. Batches
+        are parts of the same item with different dates. The dates outside are the earliest.
         """
         with database.connect() as db:
             if stockroom:
                 catalog.stockroom_id(db, stockroom)
+            batches: dict[tuple[int, str], list[dict]] = {}
+            for entry in stock.entries(db):
+                key = (entry["item_id"], entry["stockroom"])
+                batches.setdefault(key, []).append(entry)
             return {
                 "stock": [
                     {
@@ -723,6 +744,10 @@ def create_server(database: Database, version: str) -> MCPServer:
                         "expired": row["expired"],
                         "opened_on": row["opened_on"],
                         "cooked_on": row["cooked_on"],
+                        "batches": [
+                            batch_data(row["item"], entry)
+                            for entry in batches.get((row["item"].id, row["stockroom"]), [])
+                        ],
                     }
                     for row in stock.overview(db)
                     if (not stockroom or row["stockroom"].casefold() == stockroom.casefold())
@@ -779,7 +804,50 @@ def create_server(database: Database, version: str) -> MCPServer:
                 results.append(result)
             return {"changed": results}
 
+    @tool(CHANGE)
+    def change_batches(changes: list[BatchChange]) -> dict[str, Any]:
+        """Move stock to another stockroom, or correct its expiry date.
+
+        Either all changes are made or none.
+        """
+        with database.connect() as db:
+            found = {}
+            for change in changes:
+                if change.stockroom is None and change.expires_on is None:
+                    raise KitchenError("Each change needs a stockroom or an expires_on.")
+                item = stock.move(
+                    db,
+                    change.batch_id,
+                    change.amount,
+                    normalize_unit(change.unit or ""),
+                    change.stockroom,
+                    change.expires_on,
+                )
+                found[item.id] = item
+            return {
+                "changed": [
+                    {
+                        "item": item.name,
+                        "batches": [
+                            {"stockroom": entry["stockroom"]} | batch_data(item, entry)
+                            for entry in stock.entries(db, item.id)
+                        ],
+                    }
+                    for item in found.values()
+                ]
+            }
+
     return server
+
+
+def batch_data(item: catalog.Item, entry: dict) -> dict[str, Any]:
+    """Describe a stock entry, with only the dates that it has."""
+    if entry["opened"]:
+        text = stock.describe(item, 0, None, entry["amount"])
+    else:
+        text = stock.describe(item, entry["amount"], entry["level"])
+    dates = {name: entry[name] for name in ("expires_on", "opened_on", "cooked_on") if entry[name]}
+    return {"batch_id": entry["id"], "in_stock": text} | dates
 
 
 def apply_change(db: Connection, item: catalog.Item, change: StockChange) -> float:

@@ -451,6 +451,74 @@ def update_entry(
         _set_amount(db, entry_id, amount)
 
 
+def move(
+    db: Connection,
+    entry_id: int,
+    amount: float | None = None,
+    unit: str | None = None,
+    stockroom: str | None = None,
+    expires_on: str | None = None,
+) -> Item:
+    """Change the stockroom or expiry date of an entry, or of a part of it.
+
+    What is None stays as it is. An empty expiry date removes it.
+    """
+    entry = get_entry(db, entry_id)
+    item = get_item(db, entry["item_id"])
+    room = stockroom_id(db, stockroom or entry["stockroom"])
+    expires_on = entry["expires_on"] if expires_on is None else parse_date(expires_on)
+    if amount is not None and (item.tracking == ESTIMATE or entry["opened"]):
+        raise KitchenError(f"'{item.name}': this can only be changed as a whole.")
+    if item.tracking == ESTIMATE:
+        clash = db.execute(
+            "SELECT 1 FROM stock WHERE item_id = ? AND stockroom_id = ? AND id <> ?",
+            (item.id, room, entry_id),
+        ).fetchone()
+        if clash:
+            raise KitchenError(f"'{item.name}' already has an entry in '{stockroom}'.")
+    if amount is not None:
+        part = to_item_unit(item, amount, unit)
+        if item.has_opened:
+            part = whole_packages(item, part)
+        if part < SMALLEST_AMOUNT:
+            raise KitchenError("The amount must be more than 0.")
+        rest = entry["amount"] - part
+        if rest <= -SMALLEST_AMOUNT:
+            there = describe(item, entry["amount"], None)
+            raise KitchenError(f"'{item.name}': there is only {there} of this.")
+        if rest >= SMALLEST_AMOUNT:
+            _set_amount(db, entry_id, rest)
+            entry_id = db.execute(
+                """INSERT INTO stock (item_id, stockroom_id, amount, opened_on, cooked_on)
+                VALUES (?, ?, ?, ?, ?)""",
+                (item.id, room, part, entry["opened_on"], entry["cooked_on"]),
+            ).lastrowid
+    db.execute(
+        "UPDATE stock SET stockroom_id = ?, expires_on = ? WHERE id = ?",
+        (room, expires_on, entry_id),
+    )
+    if item.tracking != ESTIMATE and not entry["opened"]:
+        _merge(db, entry_id)
+    return item
+
+
+def _merge(db: Connection, entry_id: int) -> None:
+    """Join an entry with one that differs only in the amount."""
+    same = db.execute(
+        """SELECT other.id, entry.amount FROM stock AS entry JOIN stock AS other
+        ON other.item_id = entry.item_id AND other.stockroom_id = entry.stockroom_id
+        AND other.expires_on IS entry.expires_on AND other.opened_on IS entry.opened_on
+        AND other.cooked_on IS entry.cooked_on AND NOT other.opened AND other.id <> entry.id
+        WHERE entry.id = ?""",
+        (entry_id,),
+    ).fetchone()
+    if same:
+        delete_entry(db, entry_id)
+        db.execute(
+            "UPDATE stock SET amount = amount + ? WHERE id = ?", (same["amount"], same["id"])
+        )
+
+
 def delete_entry(db: Connection, entry_id: int) -> None:
     db.execute("DELETE FROM stock WHERE id = ?", (entry_id,))
 
