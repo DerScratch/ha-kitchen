@@ -1,5 +1,3 @@
-# 0.8.0
+# 0.9.0
 
-- A **Filter** button next to every search field, for example for cocktails with nothing missing. What you choose stays on while you go from page to page.
-- Recipes start with mains, sides and salads, and end with cocktails.
-- **Add Meals** on the Plan page opens a list of all recipes, where you set the servings with + and − and add several meals in a row.
+- **Add** on the Add Meals page asks for the options of recipes with choices, such as rice or baguette. What is in stock is selected already, and the plan keeps what you choose.

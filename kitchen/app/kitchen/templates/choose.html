@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui %}
+{% import "ingredients.html" as lines with context %}
+{% set section = "plan" %}
+{% block title %}{{ recipe.title }}{% endblock %}
+{# The Add Meals page shows this form as a popup. #}
+{% block main %}
+<form action="{{ base }}/plan/add/{{ recipe.id }}" class="choose" aria-labelledby="choose-title" data-inline data-choose>
+  <button hidden>Update</button>{# What Enter presses, so that it does not add the meal yet #}
+  <input type="hidden" name="servings" value="{{ recipe.servings | number }}">
+  <input type="hidden" name="recipe" value="{{ recipe.id }}">
+  <input type="hidden" name="more" value="1">
+  <h2 id="choose-title">{{ recipe.title }} <span class="muted">{{ recipe.servings | amount }} servings</span></h2>
+  {{ ui.error_box(error) }}
+  {{ lines.choice_fields() }}
+  <div class="actions">
+    <button class="primary" formmethod="post" formaction="{{ base }}/plan">Add to plan</button>
+    <a class="button" href="{{ base }}/plan/add" data-close>Cancel</a>
+  </div>
+</form>
+{% endblock %}

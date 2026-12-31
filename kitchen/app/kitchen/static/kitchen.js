@@ -196,13 +196,64 @@ async function showPicks(form) {
   fields.find((field) => field.name === name && field.value === value)?.focus();
 }
 
+// Choose the options of a recipe in a popup before it is planned. It shows the form of the
+// page that the browser would open without this script.
+const popup = document.createElement("dialog");
+popup.setAttribute("aria-labelledby", "choose-title");
+document.body.append(popup);
+let popupOpener; // The form of the recipe on the page below
+
+function showPopup(page) {
+  const form = page.querySelector("[data-choose]");
+  if (!form) return false;
+  popup.replaceChildren(form);
+  if (!popup.open) popup.showModal();
+  return true;
+}
+
+function closePopup() {
+  lastPicks = undefined;
+  popup.close();
+}
+
+async function showChoices(form) {
+  const url = `${form.getAttribute("action")}?${new URLSearchParams(new FormData(form))}`;
+  const { name, value } = document.activeElement;
+  const scroll = popup.scrollTop;
+  if (!popup.open) popupOpener = form;
+  lastPicks = url;
+  try {
+    const response = await fetch(url);
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (lastPicks !== url) return; // Closed, or something else was picked in the meantime.
+    if (!showPopup(page)) throw new Error("No choices");
+  } catch {
+    location.assign(url); // Shows what is wrong.
+    return;
+  }
+  if (form === popupOpener) return;
+  popup.scrollTop = scroll;
+  const fields = [...popup.querySelectorAll("input")];
+  fields.find((field) => field.name === name && field.value === value)?.focus();
+}
+
+popup.addEventListener("click", (event) => {
+  const outside = event.target === popup;
+  if (!outside && !event.target.closest("[data-close]")) return;
+  event.preventDefault();
+  closePopup();
+});
+popup.addEventListener("cancel", () => (lastPicks = undefined));
+
 // Save quick changes without reloading, so the scroll position and search stay.
 document.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (form.method !== "post") {
+  const button = event.submitter;
+  if ((button?.getAttribute("formmethod") ?? form.method) !== "post") {
     if (!("inline" in form.dataset)) return;
     event.preventDefault();
-    showPicks(form);
+    if ("popup" in form.dataset || popup.contains(form)) showChoices(form);
+    else showPicks(form);
     return;
   }
   if (form.dataset.sending) {
@@ -213,18 +264,23 @@ document.addEventListener("submit", async (event) => {
   if (!("inline" in form.dataset)) return;
 
   event.preventDefault();
-  const label = event.submitter?.getAttribute("aria-label");
+  const inPopup = popup.contains(form);
+  const row = inPopup ? popupOpener : form;
+  const label = (inPopup ? row.querySelector(".primary") : button)?.getAttribute("aria-label");
   // What was entered for other rows stays.
   const kept = [...document.querySelectorAll("[data-keep]")].filter(
-    (input) => input.form !== form && input.value !== input.defaultValue,
+    (input) => input.form !== row && input.value !== input.defaultValue,
   );
   try {
     // form.action would be the button with that name.
-    const response = await fetch(form.getAttribute("action"), {
-      method: "POST",
-      body: new FormData(form, event.submitter),
-    });
+    const url = button?.getAttribute("formaction") ?? form.getAttribute("action");
+    const response = await fetch(url, { method: "POST", body: new FormData(form, button) });
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (inPopup) {
+      lastPicks = undefined;
+      if (showPopup(page)) return; // Something is wrong with the picks.
+      closePopup();
+    }
     document.querySelector("main").replaceWith(page.querySelector("main"));
   } catch {
     location.reload();

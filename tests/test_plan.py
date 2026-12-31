@@ -217,3 +217,47 @@ def test_add_several_meals(client):
     assert "On your plan: 3 servings" in page.text
     page = client.post("/plan", data={"recipe": "1", "servings": "2,5", "more": "1"}).text
     assert "On your plan: 3 + 2.5 servings" in page
+
+
+def test_choose_options_before_adding(client, database):
+    with database.connect() as db:
+        save(
+            db,
+            "Bowl",
+            Ingredient("Rice", choice="Base"),
+            Ingredient("Onion", 1, choice="Base"),
+            Ingredient("Onion", 2, option="Fried onions", choice="Toppings"),
+            Ingredient("Onion", 2, option="Raw onions", choice="Toppings"),
+            choices=[Choice("Base"), Choice("Toppings", "any")],
+        )
+        recipe_id = next(row["id"] for row in recipes.recipe_list(db) if row["title"] == "Bowl")
+    page = client.get("/plan/add").text
+    # Only recipes with choices ask.
+    assert page.count("data-popup") == 1 and f'action="/plan/add/{recipe_id}"' in page
+
+    choose = f"/plan/add/{recipe_id}"
+    page = client.get(choose, params={"servings": "4"}).text
+    assert 'name="servings" value="4"' in page
+    assert 'value="Onion" data-submit checked' in page
+    assert 'value="Rice" data-submit checked' in client.get(f"{choose}?pick-0=Rice").text
+
+    meal = {"recipe": recipe_id, "servings": "4", "more": "1", "pick-0": "Rice"}
+    # Nothing is planned while something is wrong with the picks.
+    response = client.post("/plan", data=meal | {"pick-1": ""})
+    assert response.url.path == choose and "Pick at least one." in response.text
+    assert 'value="Rice" data-submit checked' in response.text
+    response = client.post("/plan", data=meal | {"pick-1": ["Fried onions", "Unicorn"]})
+    assert response.url.path == choose and "Unicorn" in response.text
+    with database.connect() as db:
+        assert plan.meals(db) == []
+
+    response = client.post("/plan", data=meal | {"pick-1": ["Fried onions", ""]})
+    assert response.url.path == "/plan/add" and "On your plan: 4 servings" in response.text
+    assert "with Rice, Fried onions" in client.get("/plan").text
+    # The choice stays, whatever is in stock later.
+    with database.connect() as db:
+        stock.set_level(db, item_by_name(db, "Rice"), "empty")
+        assert plan.meals(db)[0].missing == ["Rice"]
+        stock.add(db, item_by_name(db, "Onion"), 10)
+    # Adding it again starts with what is in stock, not with the planned meal.
+    assert 'value="Onion" data-submit checked' in client.get(choose).text

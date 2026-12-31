@@ -135,6 +135,11 @@ def recipe_list(db: Connection) -> list[dict]:
     return [{**dict(row), "tags": tags.get(row["id"], [])} for row in rows]
 
 
+def with_choices(db: Connection) -> set[int]:
+    """Return the ids of the recipes that have something to choose."""
+    return {row["recipe_id"] for row in db.execute("SELECT recipe_id FROM recipe_choice")}
+
+
 def by_category(rows: list[dict]) -> list[tuple[str, list[dict]]]:
     """Group rows of the list: what makes a meal first, cocktails last."""
     groups: dict[str, list[dict]] = {}

@@ -21,9 +21,13 @@
         <div class="muted planned-servings">On your plan: {{ planned[recipe.id] | map("amount") | join(" + ") }} servings</div>
         {% endif %}
       </div>
+      {% if recipe.id in with_choices %}
+      <form action="{{ base }}/plan/add/{{ recipe.id }}" data-inline data-popup>
+      {% else %}
       <form method="post" action="{{ base }}/plan" data-inline>
         <input type="hidden" name="recipe" value="{{ recipe.id }}">
         <input type="hidden" name="more" value="1">
+      {% endif %}
         <div class="stepper" role="group" aria-label="Servings of {{ recipe.title }}">
           <button type="button" data-step="-1" aria-label="One serving less of {{ recipe.title }}">−</button>
           <label>Servings<input id="servings-{{ recipe.id }}" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal" autocomplete="off" required data-keep></label>
