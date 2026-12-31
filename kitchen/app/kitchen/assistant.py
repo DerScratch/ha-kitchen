@@ -11,7 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import Tool, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import catalog, plan, recipes, shopping, stock
+from . import catalog, plan, put_away, recipes, shopping, stock
 from .database import Database
 from .errors import KitchenError
 from .units import STANDARD_UNITS, Conversion, format_amount, normalize_unit
@@ -67,6 +67,17 @@ then also tick it off with change_meal.
 The meal plan lists what the user wants to cook, without dates. Planned meals share the stock:
 what one needs does not count for the later ones. update_shopping_list puts what they lack on
 the user's shopping list in Home Assistant. Tell the user first what you would add.
+
+After shopping, the user has ticked off what they bought. Putting it away:
+1. get_purchases returns what is ticked off, with the item, amount and stockroom that Kitchen
+   suggests. Old entries may be in stock already: ticked_off_on tells the day.
+2. Show the user the list. Ask about amounts that are missing, and match entries without an
+   item to the catalog, or create the item. Bought amounts often differ from the list, and
+   sometimes it was another item. Ask for the expiry date of items that track it.
+3. Once they confirm, call put_away_purchases once with everything. This stores it and takes
+   the entries off the list. What they don't want in stock, such as baking paper, goes under
+   remove.
+Purchases that were never on the list go into the same call, without an entry_id.
 """
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -216,6 +227,42 @@ class StockChange(Input):
         str | None, Field(description="Only if it differs from the item's stockroom")
     ] = None
     expires_on: Annotated[str | None, Field(description="With add, as 2026-12-31")] = None
+
+
+class PurchaseInput(Input):
+    """Something the user bought. With an entry_id, what you leave out is as suggested."""
+
+    entry_id: Annotated[
+        str | None,
+        Field(
+            description="From get_purchases. Leave out if it was not on the list. Use it twice to "
+            "split an entry, for example between two stockrooms"
+        ),
+    ] = None
+    item: Annotated[
+        str | None,
+        Field(
+            description="Name or alias of a catalog item. Needed without entry_id, or if the user "
+            "bought something else than suggested"
+        ),
+    ] = None
+    amount: Annotated[
+        float | None,
+        Field(description="What was really bought. Needed if none is suggested or item is given"),
+    ] = None
+    unit: Annotated[str | None, Field(description="The item's own unit if left out")] = None
+    pieces: Annotated[
+        float | None,
+        Field(description="If bought by weight, for items in pcs: how many the user counted"),
+    ] = None
+    level: Annotated[
+        Literal["plenty", "low"] | None,
+        Field(description="Only for estimated items, plenty if left out"),
+    ] = None
+    stockroom: Annotated[
+        str | None, Field(description="Only if it differs from the item's stockroom")
+    ] = None
+    expires_on: Annotated[str | None, Field(description="As 2026-12-31")] = None
 
 
 def simplify_schema(schema: Any, definitions: dict[str, Any]) -> Any:
@@ -544,6 +591,54 @@ def create_server(database: Database, version: str) -> MCPServer:
         }
 
     @tool(READ)
+    def get_purchases() -> dict[str, Any]:
+        """List what is ticked off on the shopping list, but not put away into the stock yet.
+
+        Each entry has the item, amount and stockroom that Kitchen suggests. An item of null
+        means that the catalog has no such item; similar ones may be meant. An amount of null
+        means that you have to ask, except for estimated items, which get a level.
+        """
+        entity_id, name = shopping.require_list(database)
+        bought = put_away.ticked_off(database, entity_id)
+        return {"shopping_list": name, "purchases": [bought_data(line) for line in bought]}
+
+    @tool(CHANGE)
+    def put_away_purchases(
+        store: Annotated[
+            list[PurchaseInput], Field(description="What goes into the stock. May be empty")
+        ],
+        remove: Annotated[
+            list[str] | None,
+            Field(description="entry_ids to take off the shopping list without storing anything"),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Store what the user bought, and take it off the shopping list.
+
+        Either everything is stored or nothing. To store an entry as get_purchases suggests,
+        pass only its entry_id. Entries that you don't mention stay on the list. Ask the user
+        to confirm first.
+        """
+        suggested = {}
+        if any(line.entry_id and line.item is None for line in store):
+            entity_id, _ = shopping.require_list(database)
+            suggested = {line.entry.uid: line for line in put_away.ticked_off(database, entity_id)}
+        purchases = [to_purchase(line, suggested) for line in store]
+        result = put_away.put_away(database, purchases, remove or [])
+        data = {
+            "stored": [
+                {"item": line.item.name, "stockroom": line.stockroom, "in_stock": line.in_stock}
+                for line in result.stored
+            ],
+            "removed": [entry.name for entry in result.removed],
+        }
+        if result.list_error:
+            data["note"] = (
+                f"Everything is stored, but the entries are still on the list. {result.list_error} "
+                "Kitchen takes them off later. Do not store them again."
+            )
+        return data
+
+    @tool(READ)
     def get_stock(
         stockroom: str | None = None, tag: str | None = None, attention_only: bool = False
     ) -> dict[str, Any]:
@@ -653,6 +748,55 @@ def meal_data(meal: plan.Meal) -> dict[str, Any]:
         "missing": meal.missing,
         "check": meal.check,
     }
+
+
+def bought_data(line: put_away.Bought) -> dict[str, Any]:
+    data = {
+        "entry_id": line.entry.uid,
+        "entry": line.entry.name,
+        "quantity": line.entry.quantity,
+        "ticked_off_on": line.entry.completed[:10],
+    }
+    if line.item is None:
+        return data | {"item": None, "similar": line.similar}
+    return data | {
+        "item": line.item.name,
+        "tracking": line.item.tracking,
+        "amount": rounded(line.amount),
+        "unit": line.item.unit,
+        "stockroom": line.item.stockroom,
+        "track_expiry": line.item.track_expiry,
+    }
+
+
+def to_purchase(line: PurchaseInput, suggested: dict[str, put_away.Bought]) -> put_away.Purchase:
+    item, amount, unit = line.item, line.amount, line.unit
+    if item is None:
+        if line.entry_id is None:
+            raise KitchenError("Each purchase needs an entry_id or an item.")
+        if line.entry_id not in suggested:
+            raise KitchenError(
+                f"'{line.entry_id}' is not ticked off on the shopping list anymore, or was put "
+                "away already. Call get_purchases again."
+            )
+        bought = suggested[line.entry_id]
+        if bought.item is None:
+            raise KitchenError(f"'{bought.entry.name}' is not in the item catalog. Pass an item.")
+        item = bought.item.name
+        if amount is None:
+            if unit or line.pieces is not None:
+                raise KitchenError(f"'{item}': a unit or pieces need an amount.")
+            amount = bought.amount
+    return put_away.Purchase(
+        item=item,
+        amount=amount,
+        unit=unit or "",
+        pieces=line.pieces,
+        level=line.level or stock.PLENTY,
+        stockroom=line.stockroom or "",
+        expires_on=line.expires_on,
+        uid=line.entry_id or "",
+    )
 
 
 def purchase_data(line: shopping.Purchase) -> dict[str, Any]:

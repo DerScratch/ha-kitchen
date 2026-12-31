@@ -105,17 +105,77 @@ document.addEventListener("input", (event) => {
   if (event.target.name === "pieces") event.target.dataset.typed = event.target.value;
   else suggestPieces(event.target.form);
   if (event.target.name === "tags") showTags();
+  countPurchases();
   if (!event.target.matches("[data-search]")) return;
   searchText = event.target.value;
   applySearch();
 });
 
-// Enter in the search field of a form must not save the form.
+// Enter in the search field of a form must not save the form. The same goes for long forms that
+// store everything at once.
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && event.target.matches("[data-search]")) event.preventDefault();
+  if (event.key === "Enter" && event.target.matches("[data-search], .put-away input")) {
+    event.preventDefault();
+  }
 });
 
+// Putting the shopping away: another item has its own unit, stockroom and kind of amount.
+function itemOption(name) {
+  const key = name.trim().replace(/\s+/g, " ").toLowerCase();
+  return [...document.querySelectorAll("#items option")].find(
+    (option) => option.value.toLowerCase() === key,
+  );
+}
+
+function showItem(row, name) {
+  const option = itemOption(name);
+  if (!option) return; // Not in the catalog. What was entered stays.
+  const { tracking, unit, stockroom, usual, expiry } = option.dataset;
+  const fields = (field) => row.querySelector(`[name="${field}"]`);
+  // The same unit means the same amount: 150 g of bacon instead of 150 g of guanciale.
+  if (row.dataset.tracking !== tracking || fields("unit").value !== unit) {
+    fields("amount").value = usual;
+  }
+  fields("unit").value = unit;
+  fields("stockroom").value = stockroom;
+  row.dataset.tracking = tracking;
+  row.toggleAttribute("data-expiry", Boolean(expiry));
+  if (!expiry) fields("expires_on").value = "";
+}
+
+function skipRow(row, skip) {
+  row.querySelector("[name=skip]").value = skip ? "1" : "";
+  const button = row.querySelector("[data-skip]");
+  button.ariaPressed = skip;
+  button.textContent = skip ? "Undo" : "Don’t store";
+  row.toggleAttribute("data-skipped", skip);
+}
+
+// The button says what it will do, because removed entries are gone from the shopping list.
+function countPurchases() {
+  const button = document.querySelector("[data-store]");
+  if (!button) return;
+  const rows = [...document.querySelectorAll(".purchase")];
+  const removed = rows.filter((row) => row.hasAttribute("data-skipped")).length;
+  const stored = rows.filter(
+    (row) => !row.hasAttribute("data-skipped") && row.querySelector("[name=item]").value.trim(),
+  ).length;
+  const parts = [];
+  if (stored) parts.push(`Store ${stored}`);
+  if (removed) parts.push(`${stored ? "remove" : "Remove"} ${removed} from the list`);
+  button.textContent = parts.join(", ") || "Nothing to store";
+  button.disabled = !parts.length;
+  for (const group of document.querySelectorAll("[data-skip-all]")) {
+    const open = group.closest("section").querySelector(".purchase:not([data-skipped])");
+    group.textContent = open ? "Don’t store any" : "Undo all";
+  }
+}
+countPurchases();
+
 document.addEventListener("change", (event) => {
+  if (event.target.matches(".purchase [name=item]")) {
+    showItem(event.target.closest(".purchase"), event.target.value);
+  }
   if (event.target.matches("[data-submit]")) event.target.form.requestSubmit();
   if (event.target.matches("[data-tracking-select]")) {
     event.target.form.dataset.tracking = event.target.value;
@@ -130,6 +190,21 @@ document.addEventListener("click", (event) => {
     const rows = template.previousElementSibling;
     rows.append(template.content.cloneNode(true));
     rows.lastElementChild.querySelector("input, textarea").focus();
+    countPurchases();
+  } else if (button.matches("[data-suggest]")) {
+    const row = button.closest(".purchase");
+    row.querySelector("[name=item]").value = button.dataset.suggest;
+    showItem(row, button.dataset.suggest);
+    countPurchases();
+  } else if (button.matches("[data-skip]")) {
+    const row = button.closest(".purchase");
+    skipRow(row, !row.hasAttribute("data-skipped"));
+    countPurchases();
+  } else if (button.matches("[data-skip-all]")) {
+    const rows = [...button.closest("section").querySelectorAll(".purchase")];
+    const skip = rows.some((row) => !row.hasAttribute("data-skipped"));
+    for (const row of rows) skipRow(row, skip);
+    countPurchases();
   } else if (button.matches("[data-tag]")) {
     const input = button.form.elements.tags;
     const tags = input.value.split(",").map((tag) => tag.trim()).filter(Boolean);
@@ -155,6 +230,7 @@ document.addEventListener("click", (event) => {
     if (servings > 0) input.value = Number(servings.toFixed(3));
   } else if (button.matches("[data-remove]")) {
     button.closest(button.dataset.remove || ".row").remove();
+    countPurchases();
   } else if (button.dataset.confirm && button.textContent !== button.dataset.confirm) {
     // The first press only asks. Browser dialogs may be blocked inside Home Assistant.
     event.preventDefault();
@@ -326,6 +402,10 @@ addEventListener("pageshow", () => {
   searchText = document.querySelector("[data-search]")?.value ?? "";
   showFilters();
   applySearch();
+  for (const row of document.querySelectorAll(".purchase:has([data-skip])")) {
+    skipRow(row, row.querySelector("[name=skip]").value !== "");
+  }
+  countPurchases();
   for (const form of document.forms) {
     delete form.dataset.sending;
     suggestPieces(form);

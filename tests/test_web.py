@@ -56,7 +56,7 @@ def test_every_page_opens_empty_and_filled(client, onion):
     client.post("/recipes/new", data=recipe_form())
     paths = "/ /stock/count /items /items/new /items/1 /items/1/edit /recipes /recipes/new"
     paths += " /recipes/1 /recipes/1?servings=5 /recipes/1/edit /recipes/1/cook /settings"
-    paths += " /plan /plan/add /shopping"
+    paths += " /plan /plan/add /shopping /put-away"
     for path in paths.split():
         page = client.get(path, headers=INGRESS)
         assert page.status_code == 200, path
@@ -181,7 +181,7 @@ def test_mcp_server_needs_the_key_from_every_client(app, database):
         headers["Authorization"] = f"Bearer {database.access_key()}"
         response = core.post("/mcp", json=message, headers=headers)
         assert response.status_code == 200
-        assert len(response.json()["result"]["tools"]) == 17
+        assert len(response.json()["result"]["tools"]) == 19
 
 
 def test_opened_package_on_every_page(client, database):

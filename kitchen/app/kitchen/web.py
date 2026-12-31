@@ -19,7 +19,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import catalog, plan, recipes, shopping, stock, supervisor, timers
+from . import catalog, plan, put_away, recipes, shopping, stock, supervisor, timers
 from .access import MCP_PATH, RestrictAccess
 from .assistant import create_server
 from .catalog import Item
@@ -669,8 +669,7 @@ def create_app(database: Database, version: str) -> Starlette:
 
     def create_missing_items(db: Any, recipe: Recipe, names: list[str]) -> None:
         """Add ingredients to the catalog with simple defaults."""
-        rooms = [room["name"] for room in catalog.stockrooms(db)]
-        room = "Pantry" if "Pantry" in rooms else rooms[0]
+        room = catalog.default_stockroom(db)
         totals = {choice.name: choice.unit for choice in recipe.choices if choice.amount}
         units = {
             catalog.name_key(line.item): line.unit or totals.get(line.choice)
@@ -814,10 +813,13 @@ def create_app(database: Database, version: str) -> Starlette:
     def shopping_page(request: Request) -> Response:
         lists: dict[str, str] = {}
         chosen = error = None
+        ticked_off = 0
         try:
             if supervisor.available():
                 lists = shopping.todo_lists()
                 chosen = shopping.chosen_list(database, lists)
+            if chosen:
+                ticked_off = len(put_away.ticked_off(database, chosen))
             purchases = shopping.missing(database, chosen)
         except KitchenError as caught:
             # What is missing is useful without Home Assistant too.
@@ -827,6 +829,7 @@ def create_app(database: Database, version: str) -> Starlette:
         return page(
             request,
             "shopping.html",
+            ticked_off=ticked_off,
             purchases=purchases,
             chosen=chosen,
             list_name=lists.get(chosen),
@@ -845,6 +848,137 @@ def create_app(database: Database, version: str) -> Starlette:
         # The list may have changed since the page was opened.
         wanted = [line for line in purchases if line.item.id in item_ids and not line.listed]
         shopping.put_on_list(entity_id, wanted)
+
+    # Putting the shopping away
+
+    def put_away_rows(entity_id: str | None) -> list[dict[str, Any]]:
+        """Return what is ticked off as rows of the form, with the suggested values."""
+        bought = put_away.ticked_off(database, entity_id) if entity_id else []
+        return [
+            {
+                "entry": line.entry,
+                "uid": line.entry.uid,
+                "item": line.item.name if line.item else "",
+                "amount": input_number(line.amount),
+                "unit": line.item.unit if line.item else "",
+                "level": stock.PLENTY,
+                "stockroom": line.item.stockroom if line.item else "",
+                "expires_on": "",
+                "skip": "",
+                "similar": line.similar,
+            }
+            for line in bought
+        ]
+
+    def show_put_away(
+        request: Request,
+        sent: list[dict[str, Any]] | None = None,
+        error: KitchenError | None = None,
+        sent_errors: dict[int, str] | None = None,
+        unknown: list[str] | None = None,
+    ) -> Response:
+        """Show the form, with what the person has entered if it could not be stored."""
+        lists: dict[str, str] = {}
+        chosen = None
+        rows: list[dict[str, Any]] = []
+        try:
+            if supervisor.available():
+                lists = shopping.todo_lists()
+                chosen = shopping.chosen_list(database, lists)
+            rows = put_away_rows(chosen)
+        except KitchenError as caught:
+            # Other items can be stored without the list.
+            error = error or caught
+        by_uid = {row["uid"]: row for row in rows}
+        extra = []
+        for position, row in enumerate(sent or []):
+            row["error"] = (sent_errors or {}).get(position)
+            if not row["uid"]:
+                extra.append(row)
+            elif row["uid"] in by_uid:
+                by_uid[row["uid"]].update(row)
+        days: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            completed = row["entry"].completed
+            days.setdefault(format_moment(completed) if completed else "", []).append(row)
+        with database.connect() as db:
+            items = catalog.items(db)
+            rooms = [room["name"] for room in catalog.stockrooms(db)]
+        return page(
+            request,
+            "put_away.html",
+            400 if sent is not None else 200,
+            days=days,
+            extra=extra,
+            error=error,
+            unknown=unknown,
+            chosen=chosen,
+            list_name=lists.get(chosen),
+            choose_list=bool(lists) and not chosen,
+            items=items,
+            by_name={catalog.name_key(item.name): item for item in items}
+            | {catalog.name_key(alias): item for item in items for alias in item.aliases},
+            name_key=catalog.name_key,
+            usual_amount=put_away.usual_amount,
+            rooms=rooms,
+            levels=stock.LEVELS[:2],
+            units=COMMON_UNITS,
+            stored=request.query_params.get("stored"),
+            removed=request.query_params.get("removed"),
+            still_listed="later" in request.query_params,
+        )
+
+    def put_away_page(request: Request) -> Response:
+        return show_put_away(request)
+
+    async def store_shopping(request: Request) -> Response:
+        form = await request.form()
+        return await asyncio.to_thread(store_rows, request, form)
+
+    def store_rows(request: Request, form: FormData) -> Response:
+        names = ("uid", "item", "amount", "unit", "level", "stockroom", "expires_on", "skip")
+        columns = [texts(form, name) for name in names]
+        rows = [dict(zip(names, row, strict=True)) for row in zip(*columns, strict=True)]
+        purchases: list[put_away.Purchase] = []
+        positions: list[int] = []
+        errors: dict[int, str] = {}
+        for position, row in enumerate(rows):
+            # Without an item, an entry stays on the list for later.
+            if row["skip"] or not (row["item"] or row["amount"]):
+                continue
+            try:
+                if not row["item"]:
+                    raise KitchenError("Which item is this?")
+                purchases.append(
+                    put_away.Purchase(
+                        item=row["item"],
+                        amount=number(row["amount"], row["item"]),
+                        unit=row["unit"],
+                        level=row["level"],
+                        stockroom=row["stockroom"],
+                        expires_on=row["expires_on"],
+                        uid=row["uid"],
+                    )
+                )
+                positions.append(position)
+            except KitchenError as caught:
+                errors[position] = str(caught)
+        remove = [row["uid"] for row in rows if row["skip"] and row["uid"]]
+        something_wrong = KitchenError("Nothing is stored yet. Correct the marked items first.")
+        if errors:
+            return show_put_away(request, rows, something_wrong, errors)
+        try:
+            result = put_away.put_away(database, purchases, remove, "create_items" in form)
+        except put_away.PurchaseErrors as caught:
+            errors = {positions[index]: message for index, message in caught.errors.items()}
+            return show_put_away(request, rows, something_wrong, errors, caught.unknown)
+        except KitchenError as caught:
+            return show_put_away(request, rows, caught)
+        state = {"stored": len(result.stored), "removed": len(result.removed)}
+        if result.list_error:
+            print(result.list_error, flush=True)
+            state["later"] = 1
+        return go(request, f"/put-away?{urlencode(state)}")
 
     # Settings
 
@@ -935,6 +1069,8 @@ def create_app(database: Database, version: str) -> Starlette:
             Route("/plan/{meal_id:int}", change_meal, methods=post),
             Route("/shopping", shopping_page),
             Route("/shopping", update_shopping_list, methods=post),
+            Route("/put-away", put_away_page),
+            Route("/put-away", store_shopping, methods=post),
             Route("/settings", settings_page),
             Route("/settings/shopping-list", choose_shopping_list, methods=post),
             Route("/settings/stockrooms", save_stockroom, methods=post),

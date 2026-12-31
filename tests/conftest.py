@@ -46,6 +46,7 @@ class HomeAssistant:
         self.error = None
         self.lists = {"todo.einkaufsliste": "Einkaufsliste"}
         self.entries = []
+        self.removal_fails = False
 
     def answer(self, path, data):
         if path.startswith("/core/api/services/todo/"):
@@ -77,8 +78,12 @@ class HomeAssistant:
     def change_list(self, service, data):
         match service:
             case "get_items?return_response":
-                assert data["status"] == ["needs_action"]
-                items = {data["entity_id"]: {"items": self.entries}}
+                found = [
+                    entry
+                    for entry in self.entries
+                    if entry.get("status", "needs_action") in data["status"]
+                ]
+                items = {data["entity_id"]: {"items": found}}
                 return json.dumps({"changed_states": [], "service_response": items})
             case "add_item":
                 entry = {"uid": f"uid-{len(self.entries)}", "summary": data["item"]}
@@ -86,7 +91,21 @@ class HomeAssistant:
             case "update_item":
                 entry = next(entry for entry in self.entries if entry["uid"] == data["item"])
                 entry["description"] = data["description"]
+            case "remove_item":
+                if self.removal_fails:
+                    return None
+                uids = [entry["uid"] for entry in self.entries]
+                assert set(data["item"]) <= set(uids)  # Otherwise it removes nothing.
+                self.entries = [entry for entry in self.entries if entry["uid"] not in data["item"]]
         return "[]"
+
+    def tick_off(self, *entries):
+        """Add entries that are ticked off, as (name, quantity)."""
+        for name, quantity in entries:
+            entry = {"uid": f"uid-{name}", "summary": name, "status": "completed"}
+            if quantity:
+                entry["description"] = quantity
+            self.entries.append({**entry, "completed": "2026-12-29T11:17:44+00:00"})
 
 
 @pytest.fixture
@@ -97,9 +116,9 @@ def home_assistant(monkeypatch):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             body = "" if self.path == "/discovery" else home_assistant.answer(self.path, data)
-            self.send_response(200)
+            self.send_response(500 if body is None else 200)
             self.end_headers()
-            self.wfile.write(body.encode())
+            self.wfile.write((body or "").encode())
 
         def log_message(self, *args):
             pass

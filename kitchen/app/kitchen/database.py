@@ -136,6 +136,14 @@ MIGRATIONS: list[tuple[str, ...]] = [
         )""",
         "CREATE INDEX planned_meal_recipe ON planned_meal (recipe_id)",
     ),
+    (
+        # Entries of a to-do list that are dealt with, but that may still be on the list.
+        """CREATE TABLE put_away_entry (
+            list TEXT NOT NULL,
+            uid TEXT NOT NULL,
+            PRIMARY KEY (list, uid)
+        )""",
+    ),
 ]
 
 
