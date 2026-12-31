@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0
+
+- When you put your shopping away, the item is a dropdown with all your items. Type to search it, for example to store bacon instead of guanciale. If nothing has that name, the dropdown offers to create the item.
+- The stockroom you choose for a new item becomes its usual one. Items that have a usual stockroom keep it, also if you store something elsewhere.
+
 ## 0.10.0
 
 - **Put away shopping** on the Stock page shows what you ticked off on the shopping list, with the usual stockroom selected. Correct amounts, swap items, add others or leave some out, then store everything at once. What is stored or left out disappears from the shopping list.
