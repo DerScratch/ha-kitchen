@@ -237,3 +237,55 @@ def test_put_shopping_away(call, home_assistant):
     assert "Call get_purchases again" in call(
         "put_away_purchases", store=[{"entry_id": "uid-Rice"}]
     )
+
+
+def test_check_recipe_follows_the_plan(call):
+    call("create_items", items=ITEMS)
+    call("create_recipe", recipe=RECIPE)
+    other = {"title": "Soup", "servings": 1, "steps": [], "ingredients": [{"item": "Onion"}]}
+    other["ingredients"][0]["amount"] = 2
+    call("create_recipe", recipe=other)
+    call(
+        "change_stock",
+        changes=[
+            {"item": "Onion", "action": "add", "amount": 3},
+            {"item": "Rice", "action": "set", "level": "plenty"},
+        ],
+    )
+    names = [recipe["title"] for recipe in call("list_recipes", nothing_missing=True)["recipes"]]
+    assert names == ["Onion rice", "Soup"]
+    assert call("check_recipe", recipe_id=2)["items"][0]["status"] == "enough"
+
+    # The meal needs 2 of the 3 onions. It must not count against itself.
+    call("plan_meal", recipe_id=1)
+    checked = call("check_recipe", recipe_id=2)
+    assert (checked["meal_id"], checked["items"][0]["status"]) == (None, "missing")
+    checked = call("check_recipe", recipe_id=1)
+    assert (checked["meal_id"], checked["items"][0]["status"]) == (1, "enough")
+    assert call("list_recipes", nothing_missing=True)["recipes"] == []
+
+    call("plan_meal", recipe_id=1, servings=2)
+    checked = call("check_recipe", recipe_id=1, meal_id=2)
+    assert (checked["servings"], checked["items"][0]["uses"]) == (2, 1)
+    assert "not for 'Soup'" in call("check_recipe", recipe_id=2, meal_id=1)
+    assert "no planned meal" in call("check_recipe", recipe_id=1, meal_id=9)
+
+
+def test_planned_picks_and_days_can_be_removed(call):
+    call("create_items", items=ITEMS)
+    recipe = {
+        "title": "Steak",
+        "servings": 2,
+        "keeps_days": 3,
+        "choices": [{"name": "Side", "pick": "one", "optional": True}],
+        "ingredients": [{"item": "Rice", "choice": "Side"}, {"item": "Onion", "amount": 1}],
+        "steps": [],
+    }
+    call("create_recipe", recipe=recipe)
+    assert call("list_recipes")["recipes"][0]["has_choices"] is True
+    assert call("plan_meal", recipe_id=1, picks=["Rice"])["picked"] == ["Rice"]
+    assert call("check_recipe", recipe_id=1)["choices"][0]["picked"] == ["Rice"]
+    assert call("change_meal", meal_id=1, action="update", servings=4)["picked"] == ["Rice"]
+    assert call("change_meal", meal_id=1, action="update", picks=[])["picked"] == []
+    assert call("update_recipe", recipe_id=1, changes={"title": "Beef"})["keeps_days"] == 3
+    assert call("update_recipe", recipe_id=1, changes={"keeps_days": 0})["keeps_days"] is None

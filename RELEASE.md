@@ -1,4 +1,5 @@
-# 0.13.0
+# 0.13.1
 
-- Recipes can say how many days they keep after cooking. Kitchen then fills in the expiry date when you store servings in the fridge. Enter the days under **Keeps (days)** when you edit a recipe.
-- The database changes with this update. To go back to an older version, also restore a backup from before it.
+- When Claude checks a recipe, it now sees what your planned meals need, as the recipe page does. For a planned meal, it uses the servings and options you chose.
+- Claude can list the recipes you have enough for, leave out an optional choice of a planned meal again, and remove the days a recipe keeps.
+- If Claude has an old list of tools, it now tells you how to refresh it instead of saying that something is not possible.

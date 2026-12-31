@@ -203,7 +203,12 @@ put your shopping away, through Home Assistant.
    account of Home Assistant.
 
 This URL can read and change Kitchen. The settings of the main URL, such as **Read-only**,
-do not apply to it. After an app update, new tools can take up to 30 minutes to appear.
+do not apply to it.
+
+After an app update, Home Assistant can take up to 30 minutes to see new tools. Claude also keeps
+its own list. If it says that it can't do something new, such as recipes with choices, open the
+connectors in the settings of Claude, choose **Refresh tools list** in the menu of this connector,
+and start a new chat.
 
 ## Backups
 
