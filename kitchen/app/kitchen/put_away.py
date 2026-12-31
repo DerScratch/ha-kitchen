@@ -7,7 +7,7 @@ therefore never stored twice, even if Home Assistant fails in between.
 
 import threading
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from sqlite3 import Connection
 
 from . import catalog, shopping, stock
@@ -46,11 +46,13 @@ class Purchase:
     pieces: float | None = None
     # Only for estimated items
     level: str = stock.PLENTY
-    # The item's own stockroom if it is empty
+    # The item's own stockroom if it is empty. If it has none yet, this becomes its own.
     stockroom: str = ""
     expires_on: str | None = None
     # The entry of the shopping list it belongs to
     uid: str = ""
+    # Add the item to the catalog if it is not there
+    create: bool = False
 
 
 @dataclass
@@ -71,12 +73,10 @@ class Result:
 class PurchaseErrors(KitchenError):
     """Some purchases can't be stored, so none was."""
 
-    def __init__(self, errors: dict[int, str], unknown: list[str]) -> None:
+    def __init__(self, errors: dict[int, str]) -> None:
         super().__init__(" ".join(errors.values()))
         # By position of the purchase
         self.errors = errors
-        # Names that are not in the catalog
-        self.unknown = unknown
 
 
 def usual_amount(item: Item) -> float | None:
@@ -113,21 +113,15 @@ def ticked_off(database: Database, entity_id: str) -> list[Bought]:
         return [suggest(db, entry) for entry in entries]
 
 
-def put_away(
-    database: Database,
-    purchases: list[Purchase],
-    remove: list[str],
-    create_items: bool = False,
-) -> Result:
+def put_away(database: Database, purchases: list[Purchase], remove: list[str]) -> Result:
     """Store all purchases or none, and take their entries off the shopping list.
 
-    The entries in remove are taken off without storing anything. With create_items, items that
-    are not in the catalog are added to it.
+    The entries in remove are taken off without storing anything.
     """
     uids = list(dict.fromkeys([*(line.uid for line in purchases if line.uid), *remove]))
     if not uids:
         with database.connect() as db:
-            return Result(_store(db, purchases, create_items), [])
+            return Result(_store(db, purchases), [])
     entity_id, _ = shopping.require_list(database)
     with _lock:
         entries = {entry.uid: entry for entry in _open_purchases(database, entity_id)}
@@ -141,7 +135,7 @@ def put_away(
             names = ", ".join(entries[uid].name for uid in both)
             raise KitchenError(f"Either store or remove these, not both: {names}.")
         with database.connect() as db:
-            stored = _store(db, purchases, create_items)
+            stored = _store(db, purchases)
             db.executemany(
                 "INSERT INTO put_away_entry VALUES (?, ?)", [(entity_id, uid) for uid in uids]
             )
@@ -185,33 +179,41 @@ def _forget(database: Database, entity_id: str, uids: Iterable[str]) -> None:
         )
 
 
-def _store(db: Connection, purchases: list[Purchase], create_items: bool) -> list[Stored]:
+def _store(db: Connection, purchases: list[Purchase]) -> list[Stored]:
     stored: list[tuple[int, str]] = []
     errors: dict[int, str] = {}
-    unknown: list[str] = []
     for position, line in enumerate(purchases):
         try:
             item_id = catalog.find_item_id(db, line.item)
-            if item_id is None:
-                unknown.append(line.item)
-            if item_id is None and create_items:
-                room = line.stockroom or catalog.default_stockroom(db)
-                item_id = catalog.save_item(db, Item(line.item, room, unit=line.unit or "pcs"))
+            if item_id is None and line.create:
+                room = catalog.default_stockroom(db)
+                new = Item(line.item, room, unit=line.unit or "pcs", has_stockroom=False)
+                item_id = catalog.save_item(db, new)
             elif item_id is None:
                 raise KitchenError(catalog.unknown_items_message(db, [line.item]))
             item = catalog.get_item(db, item_id)
+            if not item.has_stockroom:
+                item = _set_stockroom(db, item, line.stockroom)
             _store_one(db, item, line)
             stored.append((item_id, line.stockroom or item.stockroom))
         except KitchenError as error:
             errors[position] = str(error)
     if errors:
         # This also undoes what was stored before.
-        raise PurchaseErrors(errors, unknown)
+        raise PurchaseErrors(errors)
     result = []
     for item_id, room in stored:
         item = catalog.get_item(db, item_id)
         result.append(Stored(item, room, stock.summary(db, item)))
     return result
+
+
+def _set_stockroom(db: Connection, item: Item, room: str) -> Item:
+    """Remember where the item belongs, now that somebody says it for the first time."""
+    if not room:
+        raise KitchenError(f"'{item.name}': choose a stockroom. Kitchen remembers it.")
+    catalog.save_item(db, replace(item, stockroom=room, has_stockroom=True))
+    return catalog.get_item(db, item.id)
 
 
 def _store_one(db: Connection, item: Item, line: Purchase) -> None:

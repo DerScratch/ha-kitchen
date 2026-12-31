@@ -260,7 +260,8 @@ class PurchaseInput(Input):
         Field(description="Only for estimated items, plenty if left out"),
     ] = None
     stockroom: Annotated[
-        str | None, Field(description="Only if it differs from the item's stockroom")
+        str | None,
+        Field(description="Only if it differs from the item's stockroom, or if it has none yet"),
     ] = None
     expires_on: Annotated[str | None, Field(description="As 2026-12-31")] = None
 
@@ -596,7 +597,8 @@ def create_server(database: Database, version: str) -> MCPServer:
 
         Each entry has the item, amount and stockroom that Kitchen suggests. An item of null
         means that the catalog has no such item; similar ones may be meant. An amount of null
-        means that you have to ask, except for estimated items, which get a level.
+        means that you have to ask, except for estimated items, which get a level. A stockroom
+        of null means that the item has none yet: ask, and the answer becomes its usual one.
         """
         entity_id, name = shopping.require_list(database)
         bought = put_away.ticked_off(database, entity_id)
@@ -764,7 +766,7 @@ def bought_data(line: put_away.Bought) -> dict[str, Any]:
         "tracking": line.item.tracking,
         "amount": rounded(line.amount),
         "unit": line.item.unit,
-        "stockroom": line.item.stockroom,
+        "stockroom": line.item.stockroom if line.item.has_stockroom else None,
         "track_expiry": line.item.track_expiry,
     }
 

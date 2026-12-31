@@ -73,6 +73,8 @@ class Item:
     track_expiry: bool = False
     conversions: list[Conversion] = field(default_factory=list)
     id: int | None = None
+    # False if nobody has said yet where it belongs. The stockroom is a guess then.
+    has_stockroom: bool = True
 
     @property
     def has_opened(self) -> bool:
@@ -188,6 +190,7 @@ def items(db: Connection, item_id: int | None = None) -> list[Item]:
             rebuy_amount=row["rebuy_amount"],
             track_expiry=bool(row["track_expiry"]),
             track_opened=bool(row["track_opened"]),
+            has_stockroom=bool(row["has_stockroom"]),
             conversions=conversions.get(row["id"], []),
         )
         for row in db.execute(
@@ -270,7 +273,10 @@ def save_item(db: Connection, item: Item) -> int:
         )
     if item.id is not None:
         new = replace(item, unit=unit, conversions=conversions)
-        _adapt_stock(db, get_item(db, item.id), new)
+        old = get_item(db, item.id)
+        _adapt_stock(db, old, new)
+        if name_key(item.stockroom) != name_key(old.stockroom):
+            item = replace(item, has_stockroom=True)
 
     values = {
         "id": item.id,
@@ -283,11 +289,12 @@ def save_item(db: Connection, item: Item) -> int:
         "rebuy_amount": check_amount(item.rebuy_amount, "The amount to buy"),
         "track_expiry": item.track_expiry,
         "track_opened": item.track_opened,
+        "has_stockroom": item.has_stockroom,
     }
     if item.id is None:
         item_id = db.execute(
             """INSERT INTO item VALUES (:id, :key, :name, :stockroom_id, :tracking, :unit,
-            :min_amount, :rebuy_amount, :track_expiry, :track_opened)""",
+            :min_amount, :rebuy_amount, :track_expiry, :track_opened, :has_stockroom)""",
             values,
         ).lastrowid
     else:
@@ -296,7 +303,7 @@ def save_item(db: Connection, item: Item) -> int:
             """UPDATE item SET key = :key, name = :name, stockroom_id = :stockroom_id,
             tracking = :tracking, unit = :unit, min_amount = :min_amount,
             rebuy_amount = :rebuy_amount, track_expiry = :track_expiry,
-            track_opened = :track_opened WHERE id = :id""",
+            track_opened = :track_opened, has_stockroom = :has_stockroom WHERE id = :id""",
             values,
         )
 

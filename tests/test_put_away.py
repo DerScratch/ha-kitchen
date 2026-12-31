@@ -1,11 +1,12 @@
 import re
+from dataclasses import replace
 
 import pytest
 from starlette.testclient import TestClient
 
 from kitchen import put_away, stock
 from kitchen.access import INGRESS_PROXY
-from kitchen.catalog import Item, item_by_name, save_item
+from kitchen.catalog import Item, find_item_id, get_item, item_by_name, save_item
 from kitchen.errors import KitchenError
 from kitchen.put_away import Purchase
 from kitchen.shopping import Entry
@@ -109,7 +110,7 @@ def client(kitchen):
 
 def rows(*changes):
     """Return the form fields as the page sends them."""
-    empty = dict.fromkeys(("uid", "item", "amount", "unit", "stockroom", "expires_on", "skip"), "")
+    empty = dict.fromkeys("uid item new amount unit stockroom expires_on skip".split(), "")
     full = [{**empty, "level": "plenty", **change} for change in changes]
     return {name: [row[name] for row in full] for name in full[0]}
 
@@ -139,16 +140,20 @@ def test_put_away_page(client, kitchen, home_assistant):
     assert "Not in the item catalog: Cocoa" in response.text
     assert 'name="amount" value="120"' in response.text and "1,5" in response.text
     assert response.text.count("data-skipped") == 1
-    assert 'name="create_items"' in response.text
-    # The new item still needs an amount, and can still be created.
-    response = client.post("/put-away", data=rows(*changes) | {"create_items": "1"})
-    assert "&#39;Cocoa&#39;: enter how much" in response.text
-    assert 'name="create_items"' in response.text
-    changes[4]["amount"] = "x"
+    # A new item needs an amount and a stockroom.
+    changes[4]["new"] = "1"
+    response = client.post("/put-away", data=rows(*changes))
+    assert "&#39;Cocoa&#39;: enter how much" in response.text and "data-new" in response.text
+    changes[4] |= {"amount": "2", "stockroom": ""}
+    response = client.post("/put-away", data=rows(*changes))
+    assert "&#39;Cocoa&#39;: choose a stockroom" in response.text
+    changes[4] |= {"amount": "x", "stockroom": "Pantry"}
     assert "is not a number" in client.post("/put-away", data=rows(*changes)).text
+    with kitchen.connect() as db:
+        assert find_item_id(db, "Cocoa") is None
 
     changes[4]["amount"] = "2"
-    page = client.post("/put-away", data=rows(*changes) | {"create_items": "1"})
+    page = client.post("/put-away", data=rows(*changes))
     assert page.url.path == "/put-away" and page.status_code == 200
     assert "Stored 4 items, removed 1 without storing." in page.text
     with kitchen.connect() as db:
@@ -171,3 +176,30 @@ def test_put_away_without_home_assistant(client, kitchen, monkeypatch):
     page = client.post("/put-away", data=rows({"item": "Butter", "amount": "1"}))
     assert "Stored 1 item." in page.text
     assert len(in_stock(kitchen)) == 1
+
+
+def test_first_stockroom_becomes_the_usual_one(client, kitchen):
+    def usual():
+        with kitchen.connect() as db:
+            item = item_by_name(db, "Steak")
+            return item.stockroom, item.has_stockroom
+
+    # A recipe that needs it says nothing about where it is kept.
+    form = {"title": "Steak", "servings": "2", "create_items": "1", "ingredient_item": "Steak"}
+    form |= dict.fromkeys(("ingredient_amount", "ingredient_unit", "ingredient_note"), "")
+    form |= dict.fromkeys(("ingredient_optional", "ingredient_option"), "")
+    client.post("/recipes/new", data=form)
+    assert usual() == ("Pantry", False)
+
+    put_away.put_away(kitchen, [Purchase("Steak", 2, stockroom="Fridge")], [])
+    assert usual() == ("Fridge", True)
+    # From then on it stays, wherever it is stored.
+    put_away.put_away(kitchen, [Purchase("Steak", 1, stockroom="Freezer")], [])
+    assert usual() == ("Fridge", True)
+    put_away.put_away(kitchen, [Purchase("Onion", 1, stockroom="Fridge")], [])
+    with kitchen.connect() as db:
+        assert item_by_name(db, "Onion").stockroom == "Pantry"
+        # Saying it elsewhere counts too.
+        new = save_item(db, Item("Leek", "Pantry", has_stockroom=False))
+        save_item(db, replace(get_item(db, new), stockroom="Fridge"))
+        assert get_item(db, new).has_stockroom

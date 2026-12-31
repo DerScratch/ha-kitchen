@@ -205,8 +205,28 @@ legend .muted { font-size: .875rem; font-weight: 400; }
 .purchase .listed { flex-basis: 100%; display: flex; align-items: center; gap: .5rem; }
 .purchase .listed button { min-height: 2.25rem; padding: 0 .75rem; font-size: .875rem; }
 .purchase .values { flex-basis: 100%; display: grid; grid-template-columns: 2fr 1.4fr 1.2fr 1.2fr; gap: .5rem; }
-.purchase label { min-width: 0; color: var(--muted); font-size: .8125rem; }
+.purchase label { display: block; min-width: 0; color: var(--muted); font-size: .8125rem; }
 .purchase :is(input, select) { width: 100%; font-size: 1rem; }
+.combobox { position: relative; min-width: 0; }
+.combobox ul {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  left: 0;
+  width: max(100%, 16rem);
+  max-height: 15rem;
+  overflow-y: auto;
+  margin-top: .25rem;
+  scroll-margin-bottom: 6rem; /* The buttons at the bottom of the page */
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--card);
+  box-shadow: 0 .25rem 1rem rgb(0 0 0 / .25);
+}
+.combobox li { min-height: 2.75rem; padding: .375rem .75rem; cursor: pointer; }
+.combobox :is([aria-selected="true"], li:hover) { background: var(--page); font-weight: 600; }
+.combobox [data-create] { color: var(--accent); font-weight: 600; }
+.purchase:not([data-new]) .new-item { display: none; }
 .purchase .measure { display: grid; grid-template-columns: 1fr 1.2fr; gap: .25rem; }
 .purchase :is(.error, .tags) { flex-basis: 100%; margin: 0; }
 .purchase .tags { align-items: center; }
@@ -281,6 +301,7 @@ code { overflow-wrap: anywhere; }
   background: var(--md-sys-color-primary);
   color: var(--md-sys-color-on-primary);
 }
+[data-material-you] .combobox ul { background: var(--md-sys-color-primary); }
 [data-material-you] section ::placeholder { color: var(--muted); opacity: .75; }
 [data-material-you] dialog { border-color: transparent; border-radius: 1.75rem; }
 [data-material-you] .attention { border-color: var(--warn-page); }

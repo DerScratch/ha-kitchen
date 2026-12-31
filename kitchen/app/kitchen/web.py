@@ -677,7 +677,7 @@ def create_app(database: Database, version: str) -> Starlette:
         }
         for name in names:
             unit = units[catalog.name_key(name)] or "pcs"
-            catalog.save_item(db, Item(name=name, stockroom=room, unit=unit))
+            catalog.save_item(db, Item(name=name, stockroom=room, unit=unit, has_stockroom=False))
 
     def delete_recipe(request: Request) -> Response:
         with database.connect() as db:
@@ -851,6 +851,9 @@ def create_app(database: Database, version: str) -> Starlette:
 
     # Putting the shopping away
 
+    def usual_stockroom(item: Item) -> str:
+        return item.stockroom if item.has_stockroom else ""
+
     def put_away_rows(entity_id: str | None) -> list[dict[str, Any]]:
         """Return what is ticked off as rows of the form, with the suggested values."""
         bought = put_away.ticked_off(database, entity_id) if entity_id else []
@@ -862,8 +865,9 @@ def create_app(database: Database, version: str) -> Starlette:
                 "amount": input_number(line.amount),
                 "unit": line.item.unit if line.item else "",
                 "level": stock.PLENTY,
-                "stockroom": line.item.stockroom if line.item else "",
+                "stockroom": usual_stockroom(line.item) if line.item else "",
                 "expires_on": "",
+                "new": "",
                 "skip": "",
                 "similar": line.similar,
             }
@@ -875,7 +879,6 @@ def create_app(database: Database, version: str) -> Starlette:
         sent: list[dict[str, Any]] | None = None,
         error: KitchenError | None = None,
         sent_errors: dict[int, str] | None = None,
-        unknown: list[str] | None = None,
     ) -> Response:
         """Show the form, with what the person has entered if it could not be stored."""
         lists: dict[str, str] = {}
@@ -911,7 +914,6 @@ def create_app(database: Database, version: str) -> Starlette:
             days=days,
             extra=extra,
             error=error,
-            unknown=unknown,
             chosen=chosen,
             list_name=lists.get(chosen),
             choose_list=bool(lists) and not chosen,
@@ -920,6 +922,7 @@ def create_app(database: Database, version: str) -> Starlette:
             | {catalog.name_key(alias): item for item in items for alias in item.aliases},
             name_key=catalog.name_key,
             usual_amount=put_away.usual_amount,
+            usual_stockroom=usual_stockroom,
             rooms=rooms,
             levels=stock.LEVELS[:2],
             units=COMMON_UNITS,
@@ -936,7 +939,7 @@ def create_app(database: Database, version: str) -> Starlette:
         return await asyncio.to_thread(store_rows, request, form)
 
     def store_rows(request: Request, form: FormData) -> Response:
-        names = ("uid", "item", "amount", "unit", "level", "stockroom", "expires_on", "skip")
+        names = "uid item new amount unit level stockroom expires_on skip".split()
         columns = [texts(form, name) for name in names]
         rows = [dict(zip(names, row, strict=True)) for row in zip(*columns, strict=True)]
         purchases: list[put_away.Purchase] = []
@@ -958,6 +961,7 @@ def create_app(database: Database, version: str) -> Starlette:
                         stockroom=row["stockroom"],
                         expires_on=row["expires_on"],
                         uid=row["uid"],
+                        create=bool(row["new"]),
                     )
                 )
                 positions.append(position)
@@ -968,10 +972,10 @@ def create_app(database: Database, version: str) -> Starlette:
         if errors:
             return show_put_away(request, rows, something_wrong, errors)
         try:
-            result = put_away.put_away(database, purchases, remove, "create_items" in form)
+            result = put_away.put_away(database, purchases, remove)
         except put_away.PurchaseErrors as caught:
             errors = {positions[index]: message for index, message in caught.errors.items()}
-            return show_put_away(request, rows, something_wrong, errors, caught.unknown)
+            return show_put_away(request, rows, something_wrong, errors)
         except KitchenError as caught:
             return show_put_away(request, rows, caught)
         state = {"stored": len(result.stored), "removed": len(result.removed)}

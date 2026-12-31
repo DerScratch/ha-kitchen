@@ -4,36 +4,39 @@
 {% block title %}Put away shopping{% endblock %}
 {% macro purchase(row) %}
 {% set item = by_name.get(name_key(row.item)) if row.item else none %}
-<li class="purchase" data-tracking="{{ item.tracking if item else 'measured' }}"{% if item and item.track_expiry %} data-expiry{% endif %}{% if row.skip %} data-skipped{% endif %}>
+<li class="purchase" data-tracking="{{ item.tracking if item else 'measured' }}"{% if item and item.track_expiry %} data-expiry{% endif %}{% if row.skip %} data-skipped{% endif %}{% if row.new %} data-new{% endif %}>
   {% if row.entry %}
   <div class="listed">
     <span class="grow"><span class="entry-name">{{ row.entry.name }}</span>{% if row.entry.quantity %} <span class="muted">{{ row.entry.quantity }}</span>{% endif %}</span>
     <button type="button" data-skip aria-pressed="{{ 'true' if row.skip else 'false' }}">{{ "Undo" if row.skip else "Don’t store" }}</button>
   </div>
   {% endif %}
-  {% if row.error %}<p class="error" role="alert">{{ row.error }}</p>{% endif %}
+  {% if row.error %}<p class="error" role="alert">{{ row.error }}{% if row.item and not item and not row.new %} Tap the item to choose another one or to create it.{% endif %}</p>{% endif %}
   {% if row.entry and not row.item %}
   <div class="tags">
     {% if row.similar %}<span class="muted">Do you mean</span>{% endif %}
     {% for name in row.similar %}<button type="button" data-suggest="{{ name }}">{{ name }}</button>{% endfor %}
-    <button type="button" data-suggest="{{ row.entry.name }}">New item: {{ row.entry.name }}</button>
+    <button type="button" data-suggest="{{ row.entry.name }}" data-create>New item: {{ row.entry.name }}</button>
   </div>
   {% endif %}
   <div class="values">
-    <label>Item<input name="item" value="{{ row.item }}" list="items" maxlength="100" autocomplete="off" placeholder="{{ 'Stays on the list' if row.entry else 'Which item?' }}"></label>
+    <div class="combobox">
+      <label>Item <span class="new-item">· new</span><input name="item" value="{{ row.item }}" maxlength="100" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="item-list" placeholder="{{ 'Stays on the list' if row.entry else 'Which item?' }}"></label>
+    </div>
     <div class="measure">
       <label>Amount<input name="amount" value="{{ row.amount }}" inputmode="decimal" autocomplete="off"></label>
       <label>Unit<input name="unit" value="{{ row.unit }}" list="units" autocapitalize="none" autocomplete="off"></label>
     </div>
     <label class="only-estimate">Level<select name="level">{{ ui.options(levels, row.level) }}</select></label>
     <label>Stockroom<select name="stockroom">
-      <option value="">Usual place</option>
+      <option value="">Choose</option>
       {{ ui.options(rooms, row.stockroom) }}
     </select></label>
     <label class="expiry">Expires<input type="date" name="expires_on" value="{{ row.expires_on }}"></label>
   </div>
   <input type="hidden" name="uid" value="{{ row.uid }}">
   <input type="hidden" name="skip" value="{{ row.skip }}">
+  <input type="hidden" name="new" value="{{ row.new }}">
   {% if not row.entry %}<button type="button" data-remove=".purchase" class="danger">Remove</button>{% endif %}
 </li>
 {% endmacro %}
@@ -69,18 +72,18 @@
   <section>
     <h2>Something else you bought</h2>
     <ul>{% for row in extra %}{{ purchase(row) }}{% endfor %}</ul>
-    <template>{{ purchase({"item": "", "amount": "", "unit": "", "level": "plenty", "stockroom": "", "expires_on": "", "uid": "", "skip": ""}) }}</template>
+    <template>{{ purchase({"item": "", "amount": "", "unit": "", "level": "plenty", "stockroom": "", "expires_on": "", "uid": "", "skip": "", "new": ""}) }}</template>
     <button type="button" data-add>Add item</button>
   </section>
   <div class="actions sticky">
     <button class="primary" data-store>Store all</button>
-    {% if unknown %}<button name="create_items" value="1">Add {{ unknown | join(", ") }} to the catalog and store all</button>{% endif %}
   </div>
 </form>
+{# The dropdown of the item fields. See kitchen.js. #}
 <datalist id="items">
   {% for item in items %}
   {% for name in [item.name] + item.aliases %}
-  <option value="{{ name }}"{% if name != item.name %} label="{{ item.name }}"{% endif %} data-tracking="{{ item.tracking }}" data-unit="{{ item.unit }}" data-stockroom="{{ item.stockroom }}" data-usual="{{ usual_amount(item) | number }}"{% if item.track_expiry %} data-expiry="1"{% endif %}>
+  <option value="{{ name }}"{% if name != item.name %} label="{{ item.name }}"{% endif %} data-tracking="{{ item.tracking }}" data-unit="{{ item.unit }}" data-stockroom="{{ usual_stockroom(item) }}" data-usual="{{ usual_amount(item) | number }}"{% if item.track_expiry %} data-expiry="1"{% endif %}>
   {% endfor %}
   {% endfor %}
 </datalist>

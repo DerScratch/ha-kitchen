@@ -105,6 +105,10 @@ document.addEventListener("input", (event) => {
   if (event.target.name === "pieces") event.target.dataset.typed = event.target.value;
   else suggestPieces(event.target.form);
   if (event.target.name === "tags") showTags();
+  if (event.target.matches(".purchase [name=item]")) {
+    markNew(event.target.closest(".purchase"), false);
+    openItems(event.target, event.target.value);
+  }
   countPurchases();
   if (!event.target.matches("[data-search]")) return;
   searchText = event.target.value;
@@ -127,11 +131,22 @@ function itemOption(name) {
   );
 }
 
-function showItem(row, name) {
+function markNew(row, isNew) {
+  row.querySelector("[name=new]").value = isNew ? "1" : "";
+  row.toggleAttribute("data-new", isNew);
+}
+
+function showItem(row, name, create = false) {
   const option = itemOption(name);
-  if (!option) return; // Not in the catalog. What was entered stays.
-  const { tracking, unit, stockroom, usual, expiry } = option.dataset;
+  if (!option && !create) return; // Not in the catalog. What was entered stays.
+  markNew(row, !option);
   const fields = (field) => row.querySelector(`[name="${field}"]`);
+  const { tracking, unit, stockroom, usual, expiry } = option?.dataset ?? {
+    tracking: "measured",
+    unit: fields("unit").value || "pcs",
+    stockroom: fields("stockroom").value,
+    usual: fields("amount").value,
+  };
   // The same unit means the same amount: 150 g of bacon instead of 150 g of guanciale.
   if (row.dataset.tracking !== tracking || fields("unit").value !== unit) {
     fields("amount").value = usual;
@@ -142,6 +157,122 @@ function showItem(row, name) {
   row.toggleAttribute("data-expiry", Boolean(expiry));
   if (!expiry) fields("expires_on").value = "";
 }
+
+// The dropdown of the item fields: all items when it opens, those that match while typing, and
+// a new item if there is none with that name.
+const itemList = document.createElement("ul");
+itemList.id = "item-list";
+itemList.setAttribute("role", "listbox");
+itemList.setAttribute("aria-label", "Items");
+let itemInput; // The field that shows the dropdown
+
+function openItems(input, text) {
+  const opening = itemInput !== input;
+  if (opening) closeItems();
+  itemInput = input;
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = new Map(); // By name of the item, because other names may match too
+  for (const option of document.querySelectorAll("#items option")) {
+    const label = option.getAttribute("label"); // The name of the item, if this is another one
+    const [name, alias] = label ? [label, option.value] : [option.value];
+    if (found.has(name) || (alias && !words.length)) continue;
+    const key = option.value.toLowerCase();
+    if (words.every((word) => key.includes(word))) {
+      found.set(name, { name, alias, first: key.startsWith(words[0] ?? "") });
+    }
+  }
+  const items = [...found.values()].sort((a, b) => b.first - a.first);
+  const rows = items.map(({ name, alias }) => {
+    const row = document.createElement("li");
+    row.textContent = alias ? `${name} (${alias})` : name;
+    row.dataset.item = name;
+    return row;
+  });
+  if (text.trim() && !itemOption(text)) {
+    const row = document.createElement("li");
+    row.textContent = `Create new item “${text.trim()}”`;
+    row.dataset.item = text.trim();
+    row.dataset.create = "";
+    rows.push(row);
+  }
+  rows.forEach((row, index) => {
+    row.id = `item-option-${index}`;
+    row.setAttribute("role", "option");
+  });
+  itemList.replaceChildren(...rows);
+  input.closest(".combobox").append(itemList);
+  input.ariaExpanded = "true";
+  const current = rows.find((row) => row.dataset.item === input.value);
+  activateItem(words.length ? rows[0] : current);
+  if (opening) itemList.scrollIntoView({ block: "nearest" });
+}
+
+// Shows all items, or what matches if the field has a name that is not in the catalog.
+function openAllItems(input) {
+  openItems(input, itemOption(input.value) ? "" : input.value);
+}
+
+function activateItem(row) {
+  for (const other of itemList.children) other.ariaSelected = String(other === row);
+  if (!row) return itemInput.removeAttribute("aria-activedescendant");
+  itemInput.setAttribute("aria-activedescendant", row.id);
+  // Not scrollIntoView, which would also move the page.
+  const above = row.offsetTop < itemList.scrollTop;
+  const below = row.offsetTop + row.offsetHeight > itemList.scrollTop + itemList.clientHeight;
+  if (above || below) itemList.scrollTop = row.offsetTop;
+}
+
+function closeItems() {
+  if (!itemInput) return;
+  itemInput.ariaExpanded = "false";
+  itemInput.removeAttribute("aria-activedescendant");
+  itemInput = undefined;
+  itemList.remove();
+}
+
+function chooseItem(row) {
+  const { item, create } = row.dataset;
+  const input = itemInput;
+  input.value = item;
+  closeItems();
+  showItem(input.closest(".purchase"), item, create !== undefined);
+  countPurchases();
+}
+
+document.addEventListener("focusin", (event) => {
+  if (!event.target.matches(".purchase [name=item]")) return;
+  event.target.select(); // Typing replaces the item.
+  openAllItems(event.target);
+});
+document.addEventListener("focusout", (event) => {
+  if (event.target === itemInput) closeItems();
+});
+// The field keeps the focus while the dropdown is used.
+itemList.addEventListener("mousedown", (event) => event.preventDefault());
+itemList.addEventListener("click", (event) => {
+  const row = event.target.closest("li");
+  if (row) chooseItem(row);
+});
+document.addEventListener("click", (event) => {
+  // The field may have the focus still, after something was chosen.
+  const input = event.target.closest(".purchase [name=item]");
+  if (input && !itemInput) openAllItems(input);
+});
+document.addEventListener("keydown", (event) => {
+  if (!event.target.matches(".purchase [name=item]")) return;
+  const rows = [...itemList.children];
+  const active = rows.findIndex((row) => row.ariaSelected === "true");
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (!itemInput) return openAllItems(event.target);
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    activateItem(rows[Math.min(Math.max(active + step, 0), rows.length - 1)]);
+  } else if (event.key === "Enter" && itemInput && active >= 0) {
+    chooseItem(rows[active]);
+  } else if (event.key === "Escape") {
+    closeItems();
+  }
+});
 
 function skipRow(row, skip) {
   row.querySelector("[name=skip]").value = skip ? "1" : "";
@@ -194,7 +325,7 @@ document.addEventListener("click", (event) => {
   } else if (button.matches("[data-suggest]")) {
     const row = button.closest(".purchase");
     row.querySelector("[name=item]").value = button.dataset.suggest;
-    showItem(row, button.dataset.suggest);
+    showItem(row, button.dataset.suggest, "create" in button.dataset);
     countPurchases();
   } else if (button.matches("[data-skip]")) {
     const row = button.closest(".purchase");
