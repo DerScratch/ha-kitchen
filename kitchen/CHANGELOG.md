@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- **Add** on the Add Meals page asks for the options of recipes with choices, such as rice or baguette. What is in stock is selected already, and the plan keeps what you choose.
+
 ## 0.8.0
 
 - A **Filter** button next to every search field, for example for cocktails with nothing missing. What you choose stays on while you go from page to page.
