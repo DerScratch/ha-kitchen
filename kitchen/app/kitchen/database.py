@@ -144,6 +144,10 @@ MIGRATIONS: list[tuple[str, ...]] = [
             PRIMARY KEY (list, uid)
         )""",
     ),
+    (
+        # Whether somebody has said where the item belongs. Otherwise its stockroom is a guess.
+        "ALTER TABLE item ADD COLUMN has_stockroom INTEGER NOT NULL DEFAULT 1",
+    ),
 ]
 
 

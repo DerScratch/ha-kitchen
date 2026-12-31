@@ -138,12 +138,15 @@ page. It shows everything that is ticked off, by day, with the item, the amount 
 the usual stockroom.
 
 - Correct the amount, unit or stockroom if they differ from what you bought.
-- Choose another item if you bought something else, such as bacon instead of guanciale.
+- Tap the item to choose another one if you bought something else, such as bacon instead of
+  guanciale. Type to search. If no item has that name, the dropdown offers to create it.
+- A new item has no usual stockroom yet. The one you choose is remembered. Items that have one keep
+  it, also if you store something elsewhere this time.
 - **Don't store** takes an entry off the list without adding it to the stock, such as baking paper.
   **Don't store any** does that for a whole day, for example if you have counted your stock since.
 - **Add item** is for what was not on the list.
 - An entry without an item stays on the list. Choose the item, or press **New item** to add it to
-  the catalog when you store.
+  the catalog.
 
 The button at the bottom stores everything at once and takes it off the shopping list. If something
 is wrong, such as a missing amount, Kitchen marks it and stores nothing yet.
