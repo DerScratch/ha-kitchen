@@ -237,3 +237,110 @@ def test_put_shopping_away(call, home_assistant):
     assert "Call get_purchases again" in call(
         "put_away_purchases", store=[{"entry_id": "uid-Rice"}]
     )
+
+
+def test_check_recipe_follows_the_plan(call):
+    call("create_items", items=ITEMS)
+    call("create_recipe", recipe=RECIPE)
+    other = {"title": "Soup", "servings": 1, "steps": [], "ingredients": [{"item": "Onion"}]}
+    other["ingredients"][0]["amount"] = 2
+    call("create_recipe", recipe=other)
+    call(
+        "change_stock",
+        changes=[
+            {"item": "Onion", "action": "add", "amount": 3},
+            {"item": "Rice", "action": "set", "level": "plenty"},
+        ],
+    )
+    names = [recipe["title"] for recipe in call("list_recipes", nothing_missing=True)["recipes"]]
+    assert names == ["Onion rice", "Soup"]
+    assert call("check_recipe", recipe_id=2)["items"][0]["status"] == "enough"
+
+    # The meal needs 2 of the 3 onions. It must not count against itself.
+    call("plan_meal", recipe_id=1)
+    checked = call("check_recipe", recipe_id=2)
+    assert (checked["meal_id"], checked["items"][0]["status"]) == (None, "missing")
+    checked = call("check_recipe", recipe_id=1)
+    assert (checked["meal_id"], checked["items"][0]["status"]) == (1, "enough")
+    assert call("list_recipes", nothing_missing=True)["recipes"] == []
+
+    call("plan_meal", recipe_id=1, servings=2)
+    checked = call("check_recipe", recipe_id=1, meal_id=2)
+    assert (checked["servings"], checked["items"][0]["uses"]) == (2, 1)
+    assert "not for 'Soup'" in call("check_recipe", recipe_id=2, meal_id=1)
+    assert "no planned meal" in call("check_recipe", recipe_id=1, meal_id=9)
+
+
+def test_planned_picks_and_days_can_be_removed(call):
+    call("create_items", items=ITEMS)
+    recipe = {
+        "title": "Steak",
+        "servings": 2,
+        "keeps_days": 3,
+        "choices": [{"name": "Side", "pick": "one", "optional": True}],
+        "ingredients": [{"item": "Rice", "choice": "Side"}, {"item": "Onion", "amount": 1}],
+        "steps": [],
+    }
+    call("create_recipe", recipe=recipe)
+    assert call("list_recipes")["recipes"][0]["has_choices"] is True
+    assert call("plan_meal", recipe_id=1, picks=["Rice"])["picked"] == ["Rice"]
+    assert call("check_recipe", recipe_id=1)["choices"][0]["picked"] == ["Rice"]
+    assert call("change_meal", meal_id=1, action="update", servings=4)["picked"] == ["Rice"]
+    assert call("change_meal", meal_id=1, action="update", picks=[])["picked"] == []
+    assert call("update_recipe", recipe_id=1, changes={"title": "Beef"})["keeps_days"] == 3
+    assert call("update_recipe", recipe_id=1, changes={"keeps_days": 0})["keeps_days"] is None
+
+
+def test_move_stock_and_correct_expiry_dates(call):
+    pasta = {"name": "Pasta", "stockroom": "Pantry", "tracking": "staple", "unit": "pack"}
+    call("create_items", items=[*ITEMS, pasta])
+    recipe = {"title": "Chili", "servings": 8, "ingredients": [{"item": "Onion"}], "steps": []}
+    call("create_recipe", recipe={**recipe, "keeps_days": 3})
+    call("store_cooked", recipe_id=1, servings=8, cooked_on="2026-12-30")
+    batch = call("get_stock", tag="cooked")["stock"][0]["batches"][0]
+    dates = {"expires_on": "2027-01-02", "cooked_on": "2026-12-30"}
+    assert batch == {"batch_id": batch["batch_id"], "in_stock": "8 servings", **dates}
+
+    def change(**fields):
+        result = call("change_batches", changes=[{"batch_id": batch["batch_id"], **fields}])
+        if isinstance(result, str):
+            return result
+        return [
+            (line["stockroom"], line["in_stock"], line.get("expires_on"))
+            for line in result["changed"][0]["batches"]
+        ]
+
+    assert "only 8 servings" in change(amount=9, stockroom="Freezer")
+    assert "needs a stockroom" in change(amount=2)
+    assert "not a date" in change(expires_on="tomorrow")
+    fridge = ("Fridge", "4 servings", "2027-01-02")
+    freezer = ("Freezer", "4 servings", None)
+    assert change(amount=4, stockroom="freezer", expires_on="") == [fridge, freezer]
+    assert change(expires_on="2027-01-04") == [("Fridge", "4 servings", "2027-01-04"), freezer]
+    # The rest joins what is in the freezer already, and keeps the day it was cooked.
+    assert change(stockroom="Freezer", expires_on="") == [("Freezer", "8 servings", None)]
+    assert call("get_stock", tag="cooked")["stock"][0]["cooked_on"] == "2026-12-30"
+    assert "no longer exists" in change(stockroom="Fridge")
+
+    call(
+        "change_stock",
+        changes=[
+            {"item": "Rice", "action": "set", "level": "low"},
+            {"item": "Pasta", "action": "add", "amount": 2},
+            {"item": "Pasta", "action": "open"},
+        ],
+    )
+    batches = {row["item"]: row["batches"] for row in call("get_stock")["stock"]}
+    opened, closed = [line["batch_id"] for line in batches["Pasta"]]
+    rice = batches["Rice"][0]["batch_id"]
+    # One mistake undoes all changes.
+    moves = [{"batch_id": number, "stockroom": "Fridge"} for number in (rice, opened)]
+    wrong = {"batch_id": opened, "stockroom": "Fridge", "amount": 0.5}
+    assert "as a whole" in call("change_batches", changes=[moves[0], wrong])
+    assert call("get_stock", stockroom="Pantry")["stock"][1]["item"] == "Rice"
+    moved = call("change_batches", changes=moves)["changed"]
+    assert moved[0]["batches"] == [{"stockroom": "Fridge", "batch_id": rice, "in_stock": "low"}]
+    assert [line["stockroom"] for line in moved[1]["batches"]] == ["Fridge", "Pantry"]
+    assert "whole closed packages" in call(
+        "change_batches", changes=[{"batch_id": closed, "stockroom": "Fridge", "amount": 0.5}]
+    )

@@ -19,6 +19,10 @@ from .units import STANDARD_UNITS, Conversion, format_amount, normalize_unit
 INSTRUCTIONS = f"""\
 Kitchen holds one household's item catalog, stock, recipes and meal plan.
 
+If this guide names a tool or field that your tools don't have, such as choices in update_recipe,
+your list of tools is from an older version. Don't work around it. Ask the user to choose
+"Refresh tools list" for this connector in the settings of Claude, and to start a new chat.
+
 Adding a recipe:
 1. Rewrite it as the user wants it. Use metric units and short, clear steps. Set servings
    to what one batch really makes: the user usually cooks for 2 to 3 days and likes
@@ -38,7 +42,7 @@ ingredient that belongs to it:
   compared with the stock, items need a conversion to the unit of the total.
 Make a choice optional if the recipe also works without it. For a step that only one option
 needs, such as cooking the rice, set the step's option. Before the user cooks, ask what they
-pick, and pass it as picks to check_recipe.
+pick, and pass it as picks to check_recipe. A planned meal has its picks already.
 
 Items are generic products ("Onion", not "2 chopped onions"), in the language the catalog
 already uses. How an item is tracked:
@@ -64,6 +68,9 @@ Never take ingredients out of stock on your own. After the user has cooked, prop
 changes from check_recipe and call change_stock once they confirm. If the meal was planned,
 then also tick it off with change_meal. If they want to keep cooked servings, such as leftovers or
 a sauce, put them into the stock with store_cooked.
+
+If the user moves stock, such as leftovers to the freezer, or corrects an expiry date, use
+change_batches. The old date rarely fits after freezing: ask for a new one, or remove it.
 
 The meal plan lists what the user wants to cook, without dates. Planned meals share the stock:
 what one needs does not count for the later ones. update_shopping_list puts what they lack on
@@ -209,7 +216,7 @@ class RecipeChanges(Input):
     category: str | None = None
     tags: list[str] | None = None
     source: str | None = None
-    keeps_days: Annotated[int | None, Field(description=KEEPS_DAYS)] = None
+    keeps_days: Annotated[int | None, Field(description=f"{KEEPS_DAYS}. 0 removes it")] = None
 
 
 class StockChange(Input):
@@ -236,6 +243,19 @@ class StockChange(Input):
         str | None, Field(description="Only if it differs from the item's stockroom")
     ] = None
     expires_on: Annotated[str | None, Field(description="With add, as 2026-12-31")] = None
+
+
+class BatchChange(Input):
+    batch_id: Annotated[int, Field(description="From get_stock")]
+    stockroom: Annotated[str | None, Field(description="Where it is now")] = None
+    expires_on: Annotated[
+        str | None, Field(description="As 2026-12-31. Empty text removes the date")
+    ] = None
+    amount: Annotated[
+        float | None,
+        Field(description="Only if a part of the batch changes, such as 4 of 8 servings"),
+    ] = None
+    unit: Annotated[str | None, Field(description="The item's own unit if left out")] = None
 
 
 class PurchaseInput(Input):
@@ -402,17 +422,28 @@ def create_server(database: Database, version: str) -> MCPServer:
 
     @tool(READ)
     def list_recipes(
-        search: str | None = None, tag: str | None = None, category: str | None = None
+        search: str | None = None,
+        tag: str | None = None,
+        category: str | None = None,
+        nothing_missing: Annotated[
+            bool,
+            Field(description="Only what the stock is enough for, after what is planned already"),
+        ] = False,
     ) -> dict[str, Any]:
         """List recipes without ingredients and steps. The search looks at titles."""
         with database.connect() as db:
+            with_choices = recipes.with_choices(db)
+            reserved = plan.reserved(db) if nothing_missing else {}
             return {
                 "recipes": [
-                    recipe
+                    recipe | {"has_choices": recipe["id"] in with_choices}
                     for recipe in recipes.recipe_list(db)
                     if (not search or search.casefold() in recipe["title"].casefold())
                     and (not tag or tag.lower() in recipe["tags"])
                     and (not category or category.casefold() == recipe["category"].casefold())
+                    and not (
+                        nothing_missing and recipes.is_missing_items(db, recipe["id"], reserved)
+                    )
                 ]
             }
 
@@ -432,9 +463,14 @@ def create_server(database: Database, version: str) -> MCPServer:
 
     @tool(CHANGE)
     def update_recipe(recipe_id: int, changes: RecipeChanges) -> dict[str, Any]:
-        """Change a recipe. Get it first if you change ingredients or steps."""
+        """Change a recipe. Get it first if you change ingredients, choices or steps.
+
+        Send the ingredients and steps back with their choice and option.
+        """
         with database.connect() as db:
             fields = recipe_fields(changes.model_dump(exclude_none=True))
+            if fields.get("keeps_days") == 0:
+                fields["keeps_days"] = None
             recipes.save_recipe(db, replace(recipes.get_recipe(db, recipe_id), **fields))
             return recipe_data(recipes.get_recipe(db, recipe_id))
 
@@ -457,23 +493,44 @@ def create_server(database: Database, version: str) -> MCPServer:
                 "picked, other catalog items work too"
             ),
         ] = None,
+        meal_id: Annotated[
+            int | None,
+            Field(description="From get_meal_plan. If left out, the first planned one of it"),
+        ] = None,
     ) -> dict[str, Any]:
-        """Compare a recipe with the stock.
+        """Compare a recipe with the stock that the planned meals leave.
 
-        For choices without picks, Kitchen picks what is in stock. "choices" shows what is
-        picked and what else there is.
+        If the recipe is planned, servings and picks are those of the meal unless you pass others,
+        and only the meals before it count. For choices without picks, Kitchen picks what is in
+        stock. "choices" shows what is picked and what else there is.
 
         Status "check" means that the user has to look, for the given reason. "uses" is what
         cooking takes out of stock, in the given unit.
         """
         with database.connect() as db:
             recipe = recipes.get_recipe(db, recipe_id)
+            by_choice = recipes.picks_by_choice(db, recipe, picks or [])
+            if meal_id is not None and planned(db, meal_id).recipe.id != recipe_id:
+                raise KitchenError(f"Meal {meal_id} is not for '{recipe.title}'.")
+            meal = plan.find(db, recipe_id, meal_id)
+            if meal:
+                servings = servings or meal.recipe.servings
+                by_choice = {
+                    choice.name: list(recipes.options(meal.recipe, choice))
+                    for choice in recipe.choices
+                } | by_choice
+            reserved = plan.reserved(db, before=meal.id if meal else None)
             whole = recipes.scale(recipe, servings) if servings else recipe
-            recipe = recipes.pick(db, whole, recipes.picks_by_choice(db, whole, picks or []))
-            needs = [(need, *recipes.use_amount(need)) for need in recipes.needs(db, recipe)]
-            in_stock = {need.item.name: need.in_stock for need in recipes.needs(db, whole)}
+            recipe = recipes.pick(db, whole, by_choice, reserved)
+            needs = [
+                (need, *recipes.use_amount(need)) for need in recipes.needs(db, recipe, reserved)
+            ]
+            in_stock = {
+                need.item.name: need.in_stock for need in recipes.needs(db, whole, reserved)
+            }
             return {
                 "title": recipe.title,
+                "meal_id": meal.id if meal else None,
                 "servings": recipe.servings,
                 "items": [
                     {
@@ -553,7 +610,13 @@ def create_server(database: Database, version: str) -> MCPServer:
             ),
         ],
         servings: float | None = None,
-        picks: list[str] | None = None,
+        picks: Annotated[
+            list[str] | None,
+            Field(
+                description="As in check_recipe. Choices that you name no option of stay as they "
+                "are. An empty list leaves out all optional choices"
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Change a planned meal, tick it off after cooking, or remove it."""
         with database.connect() as db:
@@ -566,9 +629,11 @@ def create_server(database: Database, version: str) -> MCPServer:
                 plan.finish(db, meal_id, recipes.scale(meal.recipe, servings).servings)
                 return {"cooked": meal.recipe.title}
             recipe = recipes.get_recipe(db, meal.recipe.id)
-            plan.update(
-                db, meal_id, servings, recipes.picks_by_choice(db, recipe, picks) if picks else None
-            )
+            if picks == []:
+                by_choice = {choice.name: [] for choice in recipe.choices if choice.optional}
+            else:
+                by_choice = recipes.picks_by_choice(db, recipe, picks or [])
+            plan.update(db, meal_id, servings, by_choice)
             return planned_meal(db, meal_id)
 
     @tool(CHANGE)
@@ -655,11 +720,16 @@ def create_server(database: Database, version: str) -> MCPServer:
     ) -> dict[str, Any]:
         """List what is in stock.
 
-        attention_only returns what is low, has run out, has expired or expires soon.
+        attention_only returns what is low, has run out, has expired or expires soon. Batches
+        are parts of the same item with different dates. The dates outside are the earliest.
         """
         with database.connect() as db:
             if stockroom:
                 catalog.stockroom_id(db, stockroom)
+            batches: dict[tuple[int, str], list[dict]] = {}
+            for entry in stock.entries(db):
+                key = (entry["item_id"], entry["stockroom"])
+                batches.setdefault(key, []).append(entry)
             return {
                 "stock": [
                     {
@@ -674,6 +744,10 @@ def create_server(database: Database, version: str) -> MCPServer:
                         "expired": row["expired"],
                         "opened_on": row["opened_on"],
                         "cooked_on": row["cooked_on"],
+                        "batches": [
+                            batch_data(row["item"], entry)
+                            for entry in batches.get((row["item"].id, row["stockroom"]), [])
+                        ],
                     }
                     for row in stock.overview(db)
                     if (not stockroom or row["stockroom"].casefold() == stockroom.casefold())
@@ -730,7 +804,50 @@ def create_server(database: Database, version: str) -> MCPServer:
                 results.append(result)
             return {"changed": results}
 
+    @tool(CHANGE)
+    def change_batches(changes: list[BatchChange]) -> dict[str, Any]:
+        """Move stock to another stockroom, or correct its expiry date.
+
+        Either all changes are made or none.
+        """
+        with database.connect() as db:
+            found = {}
+            for change in changes:
+                if change.stockroom is None and change.expires_on is None:
+                    raise KitchenError("Each change needs a stockroom or an expires_on.")
+                item = stock.move(
+                    db,
+                    change.batch_id,
+                    change.amount,
+                    normalize_unit(change.unit or ""),
+                    change.stockroom,
+                    change.expires_on,
+                )
+                found[item.id] = item
+            return {
+                "changed": [
+                    {
+                        "item": item.name,
+                        "batches": [
+                            {"stockroom": entry["stockroom"]} | batch_data(item, entry)
+                            for entry in stock.entries(db, item.id)
+                        ],
+                    }
+                    for item in found.values()
+                ]
+            }
+
     return server
+
+
+def batch_data(item: catalog.Item, entry: dict) -> dict[str, Any]:
+    """Describe a stock entry, with only the dates that it has."""
+    if entry["opened"]:
+        text = stock.describe(item, 0, None, entry["amount"])
+    else:
+        text = stock.describe(item, entry["amount"], entry["level"])
+    dates = {name: entry[name] for name in ("expires_on", "opened_on", "cooked_on") if entry[name]}
+    return {"batch_id": entry["id"], "in_stock": text} | dates
 
 
 def apply_change(db: Connection, item: catalog.Item, change: StockChange) -> float:
