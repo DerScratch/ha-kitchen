@@ -25,6 +25,7 @@ from .catalog import (
 )
 from .errors import KitchenError, NotFoundError
 from .units import (
+    SERVINGS,
     STANDARD_UNITS,
     Conversion,
     check_amount,
@@ -96,10 +97,11 @@ def entries(db: Connection, item_id: int | None = None) -> list[dict]:
     """Return stock entries in the order in which they should be used up."""
     rows = db.execute(
         """SELECT stock.id, item_id, stockroom.name AS stockroom, amount, level,
-            expires_on, opened_on, opened
+            expires_on, opened_on, opened, cooked_on
         FROM stock JOIN stockroom ON stockroom.id = stock.stockroom_id
         WHERE ? IS NULL OR item_id = ?
-        ORDER BY opened DESC, opened_on IS NULL, expires_on IS NULL, expires_on, stock.id""",
+        ORDER BY opened DESC, opened_on IS NULL, expires_on IS NULL, expires_on,
+            cooked_on IS NULL, cooked_on, stock.id""",
         (item_id, item_id),
     )
     return [dict(row) for row in rows]
@@ -153,6 +155,7 @@ def overview(db: Connection, today: date | None = None) -> list[dict]:
                 "opened": 0,
                 "expires_on": None,
                 "opened_on": None,
+                "cooked_on": None,
                 "entries": 0,
             },
         )
@@ -170,7 +173,7 @@ def overview(db: Connection, today: date | None = None) -> list[dict]:
         else:
             row["amount"] += entry["amount"]
             totals[item.id] = totals.get(item.id, 0) + entry["amount"]
-        for name in ("expires_on", "opened_on"):
+        for name in ("expires_on", "opened_on", "cooked_on"):
             row[name] = min(filter(None, [row[name], entry[name]]), default=None)
     for item in all_items.values():
         if item.tracking == STAPLE and item.id not in totals:
@@ -206,6 +209,7 @@ def add(
     unit: str | None = None,
     stockroom: str | None = None,
     expires_on: str | None = None,
+    cooked_on: str | None = None,
 ) -> None:
     if item.tracking == ESTIMATE:
         raise KitchenError(f"'{item.name}' is tracked as {', '.join(LEVELS)}. Set its level.")
@@ -218,17 +222,19 @@ def add(
         amount = round(amount)  # The average weight can't tell parts of a piece.
     room = stockroom_id(db, stockroom or item.stockroom)
     expires_on = parse_date(expires_on)
+    cooked_on = parse_date(cooked_on)
     same = db.execute(
         """SELECT id FROM stock WHERE item_id = ? AND stockroom_id = ? AND expires_on IS ?
-        AND opened_on IS NULL AND NOT opened""",
-        (item.id, room, expires_on),
+        AND cooked_on IS ? AND opened_on IS NULL AND NOT opened""",
+        (item.id, room, expires_on, cooked_on),
     ).fetchone()
     if same:
         db.execute("UPDATE stock SET amount = amount + ? WHERE id = ?", (amount, same["id"]))
     else:
         db.execute(
-            "INSERT INTO stock (item_id, stockroom_id, amount, expires_on) VALUES (?, ?, ?, ?)",
-            (item.id, room, amount, expires_on),
+            """INSERT INTO stock (item_id, stockroom_id, amount, expires_on, cooked_on)
+            VALUES (?, ?, ?, ?, ?)""",
+            (item.id, room, amount, expires_on, cooked_on),
         )
 
 
@@ -417,6 +423,7 @@ def update_entry(
     stockroom: str,
     expires_on: str | None,
     opened_on: str | None,
+    cooked_on: str | None,
 ) -> None:
     entry = get_entry(db, entry_id)
     item = get_item(db, entry["item_id"])
@@ -429,8 +436,9 @@ def update_entry(
         if clash:
             raise KitchenError(f"'{item.name}' already has an entry in '{stockroom}'.")
     db.execute(
-        "UPDATE stock SET stockroom_id = ?, expires_on = ?, opened_on = ? WHERE id = ?",
-        (room, parse_date(expires_on), parse_date(opened_on), entry_id),
+        """UPDATE stock SET stockroom_id = ?, expires_on = ?, opened_on = ?, cooked_on = ?
+        WHERE id = ?""",
+        (room, parse_date(expires_on), parse_date(opened_on), parse_date(cooked_on), entry_id),
     )
     if item.tracking != ESTIMATE:
         if amount is None:
@@ -453,7 +461,8 @@ def describe(item: Item, amount: float | None, level: str | None, opened: float 
     if opened:
         left = f"{describe_opened(item, opened)} open"
         return f"{format_amount(amount)} {item.unit} + {left}" if amount else left
-    return f"{format_amount(amount or 0)} {item.unit}"
+    unit = "serving" if item.unit == SERVINGS and amount == 1 else item.unit
+    return f"{format_amount(amount or 0)} {unit}"
 
 
 def describe_opened(item: Item, share: float) -> str:

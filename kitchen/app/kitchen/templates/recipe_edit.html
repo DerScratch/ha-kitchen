@@ -74,7 +74,7 @@
   <section class="fields">
     <label class="wide">Title<input name="title" value="{{ recipe.title if recipe }}" maxlength="100" required></label>
     <label class="wide">Description<textarea name="description" rows="2">{{ recipe.description if recipe }}</textarea></label>
-    <label>Servings<input name="servings" value="{{ recipe.servings | number if recipe }}" inputmode="decimal" required></label>
+    {{ ui.stepper("servings", recipe.servings | number if recipe else "", attributes="required") }}
     <label>Category<input name="category" value="{{ recipe.category if recipe }}" list="categories" placeholder="Main, Dessert, Cocktail"></label>
     <label>Tags<input name="tags" value="{{ recipe.tags | join(', ') if recipe }}" placeholder="Separate with commas" autocapitalize="none"></label>
     <label>Source<input name="source" value="{{ recipe.source if recipe }}" placeholder="Link or book"></label>

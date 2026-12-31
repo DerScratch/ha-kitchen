@@ -25,8 +25,8 @@
         {% if meal.check %}<div><span class="status check">Check: {{ meal.check | join(", ") }}</span></div>{% endif %}
         {% if not meal.missing and not meal.check %}<div><span class="status">Everything in stock</span></div>{% endif %}
       </div>
-      <form method="post" action="{{ base }}/plan/{{ meal.id }}" class="portions" data-inline>
-        <label>Servings <input class="number" name="servings" value="{{ recipe.servings | number }}" inputmode="decimal" autocomplete="off" aria-label="Servings of {{ recipe.title }}" data-submit></label>
+      <form method="post" action="{{ base }}/plan/{{ meal.id }}" data-inline>
+        {{ ui.stepper("servings-" ~ meal.id, recipe.servings | number, recipe.title, attributes="data-submit") }}
       </form>
       <div class="buttons">
         <a class="button" href="{{ base }}/recipes/{{ recipe.id }}/cook?{{ row.query }}">I cooked this</a>

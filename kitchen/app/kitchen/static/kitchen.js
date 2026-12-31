@@ -101,7 +101,51 @@ function suggestPieces(form) {
   input.value = pieces > 0 && Number.isFinite(pieces) ? pieces : "";
 }
 
+// Buttons that fill in everything there is. Pressing one again brings back the suggestion.
+function showAll() {
+  for (const button of document.querySelectorAll("[data-all]")) {
+    const { value } = document.getElementById(button.getAttribute("aria-controls"));
+    button.ariaPressed = Number(value.replace(",", ".")) === Number(button.dataset.all);
+  }
+  const stored = document.getElementById("store-servings");
+  if (!stored) return;
+  document.querySelector("[data-with-servings]").hidden = !Number(stored.value.replace(",", "."));
+}
+
+// Send the servings a moment after the last tap on + or −, so that several taps count as one.
+const stepped = new Map(); // The new values by id of the input, because sending replaces it
+let stepTimer;
+
+function sendSteps() {
+  clearTimeout(stepTimer);
+  if (!stepped.size) return;
+  stepTimer = setTimeout(() => {
+    // One after the other, or an older answer could replace a newer one.
+    if (document.querySelector("main form[data-sending]")) return sendSteps();
+    const [id, value] = stepped.entries().next().value;
+    stepped.delete(id);
+    const input = document.getElementById(id);
+    if (input) {
+      input.value = value;
+      input.form.requestSubmit();
+    }
+    sendSteps();
+  }, 400);
+}
+
+// Show new content, but keep the focus on a + or − button and what is not sent yet.
+function replaceMain(page) {
+  const focused = document.activeElement?.closest("[data-step]")?.getAttribute("aria-label");
+  document.querySelector("main").replaceWith(page.querySelector("main"));
+  for (const [id, value] of stepped) {
+    const input = document.getElementById(id);
+    if (input) input.value = value;
+  }
+  if (focused) document.querySelector(`[data-step][aria-label="${CSS.escape(focused)}"]`)?.focus();
+}
+
 document.addEventListener("input", (event) => {
+  showAll();
   if (event.target.name === "pieces") event.target.dataset.typed = event.target.value;
   else suggestPieces(event.target.form);
   if (event.target.name === "tags") showTags();
@@ -358,7 +402,18 @@ document.addEventListener("click", (event) => {
     const input = button.parentElement.querySelector("input");
     const servings = Number(input.value.replace(",", ".")) + Number(button.dataset.step);
     // Up to three decimals, as the app writes numbers.
-    if (servings > 0) input.value = Number(servings.toFixed(3));
+    if (servings > 0 || (servings === 0 && "zero" in input.dataset)) {
+      input.value = Number(servings.toFixed(3));
+      showAll();
+      if ("submit" in input.dataset) {
+        stepped.set(input.id, input.value);
+        sendSteps();
+      }
+    }
+  } else if (button.matches("[data-all]")) {
+    const input = document.getElementById(button.getAttribute("aria-controls"));
+    input.value = button.ariaPressed === "true" ? input.defaultValue : button.dataset.all;
+    showAll();
   } else if (button.matches("[data-remove]")) {
     button.closest(button.dataset.remove || ".row").remove();
     countPurchases();
@@ -392,7 +447,7 @@ async function showPicks(form) {
     const response = await fetch(url);
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
     if (lastPicks !== url) return; // Something else was picked in the meantime.
-    document.querySelector("main").replaceWith(page.querySelector("main"));
+    replaceMain(page);
   } catch {
     location.assign(url);
     return;
@@ -488,7 +543,7 @@ document.addEventListener("submit", async (event) => {
       if (showPopup(page)) return; // Something is wrong with the picks.
       closePopup();
     }
-    document.querySelector("main").replaceWith(page.querySelector("main"));
+    replaceMain(page);
   } catch {
     location.reload();
     return;
@@ -537,6 +592,7 @@ addEventListener("pageshow", () => {
     skipRow(row, row.querySelector("[name=skip]").value !== "");
   }
   countPurchases();
+  showAll();
   for (const form of document.forms) {
     delete form.dataset.sending;
     suggestPieces(form);

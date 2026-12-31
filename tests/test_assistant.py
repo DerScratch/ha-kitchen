@@ -66,6 +66,10 @@ def test_import_cook_and_correct_a_recipe(call):
     used = call("change_stock", changes=[{"item": "Onion", "action": "use", "amount": 4}])
     assert used["changed"][0]["in_stock"] == "0 pcs" and "1 pcs too small" in str(used)
 
+    stored = call("store_cooked", recipe_id=recipe["id"], servings=2, cooked_on="2026-12-30")
+    assert stored == {"item": "Onion rice", "in_stock": "2 servings"}
+    assert call("get_stock", tag="cooked")["stock"][0]["cooked_on"] == "2026-12-30"
+
     changed = call("update_recipe", recipe_id=recipe["id"], changes={"category": "Main"})
     assert changed == {**recipe, "category": "Main"}
     changed = call("update_item", name="Rice", changes={"tags": ["Side"]})

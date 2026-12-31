@@ -19,7 +19,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import catalog, plan, put_away, recipes, shopping, stock, supervisor, timers
+from . import catalog, cooked, plan, put_away, recipes, shopping, stock, supervisor, timers
 from .access import MCP_PATH, RestrictAccess
 from .assistant import create_server
 from .catalog import Item
@@ -358,6 +358,7 @@ def create_app(database: Database, version: str) -> Starlette:
                     stockroom=text(form, "stockroom"),
                     expires_on=text(form, "expires_on"),
                     opened_on=text(form, "opened_on"),
+                    cooked_on=text(form, "cooked_on"),
                 )
         return go(request, f"/items/{item_id}")
 
@@ -688,12 +689,25 @@ def create_app(database: Database, version: str) -> Starlette:
         with database.connect() as db:
             view = view_recipe(db, request)
             needs = recipes.needs(db, view.recipe)
+            totals = {need.item.id: stock.total(db, need.item.id) for need in needs}
+            cooked_item = cooked.find_item(db, view.recipe)
+            room = cooked.usual_stockroom(db, cooked_item)
+            rooms = [room["name"] for room in catalog.stockrooms(db)]
         return page(
             request,
             "cook.html",
             recipe=view.recipe,
             meal=view.meal,
             needs=needs,
+            # Everything there is of an item, in the unit of its field
+            totals={
+                need.item.id: recipes.in_use_unit(need.item, totals[need.item.id])[0]
+                for need in needs
+            },
+            cooked_item=cooked_item,
+            room=room,
+            rooms=rooms,
+            today=date.today().isoformat(),
             levels=stock.LEVELS,
             picked=picked_options(view.recipe),
             query=view.query(),
@@ -713,6 +727,8 @@ def create_app(database: Database, version: str) -> Starlette:
                 if left == "new":
                     stock.set_opened(db, item, 0)
                     stock.open_package(db, item)
+                elif left == "none":
+                    stock.use(db, item, stock.total(db, item.id))
                 elif left:
                     stock.set_opened(db, item, required_number(left, item.name))
                 value = text(form, f"use-{item_id}")
@@ -723,6 +739,16 @@ def create_app(database: Database, version: str) -> Starlette:
                 else:
                     unit = text(form, f"unit-{item_id}")
                     stock.use(db, item, required_number(value, item.name), unit)
+            servings = number(text(form, "store_servings"), "Servings to store")
+            if servings:
+                cooked.store(
+                    db,
+                    view.recipe,
+                    servings,
+                    text(form, "store_stockroom"),
+                    text(form, "cooked_on"),
+                    text(form, "expires_on"),
+                )
             if view.meal:
                 plan.finish(db, view.meal.id, view.recipe.servings)
         return go(request, "/plan" if view.meal else "/")

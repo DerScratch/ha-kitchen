@@ -174,8 +174,6 @@ li select { width: auto; }
 .planned { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; }
 .meal { flex-wrap: wrap; }
 .meal .status { display: inline-block; text-align: left; }
-.portions label { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
-.portions input.number { width: 4rem; font-size: 1rem; }
 .buttons { display: flex; gap: .5rem; }
 
 .row { display: grid; gap: .5rem; align-items: center; margin-bottom: .5rem; }
@@ -236,10 +234,12 @@ legend .muted { font-size: .875rem; font-weight: 400; }
 .purchase:not([data-tracking="estimate"]) .only-estimate,
 .purchase:not([data-expiry]) .expiry { display: none; }
 .planned-servings { font-size: .875rem; }
+[data-all] { padding: 0 .75rem; font-size: .875rem; }
+[data-all][aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .stepper { display: flex; border: 1px solid var(--line); border-radius: .5rem; }
 .stepper button { min-width: 2.75rem; padding: 0; border: 0; background: none; font-size: 1.25rem; }
 .stepper label { width: 4rem; padding-top: .125rem; color: var(--muted); font-size: .6875rem; line-height: 1.2; text-align: center; }
-.stepper input { min-height: 1.75rem; padding: 0; border: 0; background: none; font-size: 1rem; font-weight: 600; text-align: center; }
+.stepper input { display: inline-block; min-height: 1.75rem; padding: 0; border: 0; background: none; font-size: 1rem; font-weight: 600; text-align: center; }
 
 dialog {
   width: min(32rem, calc(100vw - 1.5rem));
@@ -306,7 +306,7 @@ code { overflow-wrap: anywhere; }
 [data-material-you] dialog { border-color: transparent; border-radius: 1.75rem; }
 [data-material-you] .attention { border-color: var(--warn-page); }
 [data-material-you] :is(button, .button, .stepper, nav a, .views a) { border-radius: 1.5rem; }
-[data-material-you] :is(nav a[aria-current], .views a[aria-current], .quick [aria-pressed="true"], .tags [aria-pressed="true"]) {
+[data-material-you] :is(nav a[aria-current], .views a[aria-current], .quick [aria-pressed="true"], [data-all][aria-pressed="true"], .tags [aria-pressed="true"]) {
   border-color: transparent;
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
@@ -353,7 +353,7 @@ code { overflow-wrap: anywhere; }
   .meal { padding: .75rem 0; }
   .meal .grow { flex-basis: 100%; }
   .meal .buttons { margin-left: auto; }
-  .meal :is(button, .button) { padding: 0 .75rem; font-size: .875rem; }
+  .meal .buttons :is(button, .button) { padding: 0 .75rem; font-size: .875rem; }
   .purchase .values { grid-template-columns: 1fr 1fr; }
   .add-meal .stepper button { min-width: 2.25rem; }
   .add-meal .stepper label { width: 3.25rem; }

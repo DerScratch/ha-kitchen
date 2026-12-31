@@ -1,12 +1,14 @@
 {% extends "base.html" %}
 {% import "macros.html" as ui %}
 {% set section = "plan" if meal else "recipes" %}
-{% block title %}Take out of stock{% endblock %}
+{% block title %}I cooked this{% endblock %}
 {% block main %}
-<h1>Take out of stock</h1>
+<h1>I cooked this</h1>
 <p>{{ recipe.title }}, {{ recipe.servings | amount }} servings{% if picked %}, with {{ picked | join(", ") }}{% endif %}. Correct what differs. Nothing changes until you confirm.{% if meal %} This also ticks the meal off your plan.{% endif %}</p>
 <form method="post">
+  {% if needs %}
   <section>
+    <h2>Take out of stock</h2>
     <ul>
       {% for need in needs %}
       {% set item = need.item %}
@@ -27,6 +29,7 @@
           <option value="new">Opened a new one</option>
           {{ ui.share_options(item, 0) }}
           <option value="0">Now empty</option>
+          {% if totals[item.id] %}<option value="none">None left at all</option>{% endif %}
         </select>
         {% elif item.tracking == "staple" and not item.has_opened %}
         <label class="checkbox"><input id="use-{{ item.id }}" type="checkbox" name="use-{{ item.id }}" value="1"> Opened a new one</label>
@@ -35,13 +38,28 @@
         <input id="use-{{ item.id }}" class="number" name="use-{{ item.id }}" value="{{ '' if need.optional else amount | number }}" inputmode="decimal" autocomplete="off" placeholder="0">
         <input type="hidden" name="unit-{{ item.id }}" value="{{ unit }}">
         <span class="unit">{{ unit }}</span>
+        {% if totals[item.id] %}<button type="button" data-all="{{ totals[item.id] | number }}" aria-controls="use-{{ item.id }}" aria-pressed="false" aria-label="Use all {{ item.name }}, {{ totals[item.id] | amount }} {{ unit }}">All</button>{% endif %}
         {% endif %}
       </li>
       {% endfor %}
     </ul>
   </section>
+  {% endif %}
+  <section>
+    <h2>Store what is left</h2>
+    <p>Cooked servings go into your stock as “{{ cooked_item.name if cooked_item else recipe.title }}”.</p>
+    <div class="servings">
+      {{ ui.stepper("store-servings", 0, recipe.title, "store_servings", "To store", "data-zero") }}
+      <button type="button" data-all="{{ recipe.servings | number }}" aria-controls="store-servings" aria-pressed="false">All {{ recipe.servings | amount }}</button>
+    </div>
+    <div class="fields" data-with-servings>
+      <label>Stockroom<select name="store_stockroom">{{ ui.options(rooms, room) }}</select></label>
+      <label>Cooked on<input type="date" name="cooked_on" value="{{ today }}"></label>
+      <label>Expires (optional)<input type="date" name="expires_on"></label>
+    </div>
+  </section>
   <div class="actions">
-    <button class="primary">Take out of stock</button>
+    <button class="primary">Confirm</button>
     <a class="button" href="{{ base }}/recipes/{{ recipe.id }}{{ query }}">Cancel</a>
   </div>
 </form>

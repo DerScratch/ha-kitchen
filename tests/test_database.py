@@ -19,7 +19,7 @@ def test_data_survives_an_update(database):
     assert [row["version"] for row in updated.version_history()] == ["0.2.0", "0.1.0"]
 
 
-@pytest.mark.parametrize("released", [1, 2, 3, 4, 5, 6, 7])
+@pytest.mark.parametrize("released", [1, 2, 3, 4, 5, 6, 7, 8])
 def test_upgrades_released_databases(tmp_path, monkeypatch, released):
     database = Database(tmp_path / "kitchen.db")
     with monkeypatch.context() as patch:

@@ -92,6 +92,43 @@ def test_cooking_takes_out_only_what_is_confirmed(client, onion):
     assert "3 pcs" in client.get("/").text
 
 
+def test_cooking_can_use_everything_and_store_servings(client, database, onion):
+    with database.connect() as db:
+        oil = save_item(db, Item("Oil", "Pantry", "staple", "bottle"))
+        stock.add(db, catalog.get_item(db, oil), 2)
+        stock.add(db, catalog.get_item(db, onion), 4)
+    form = recipe_form(
+        ingredient_item=["Onion", "Oil"], ingredient_amount=["1,5", ""], ingredient_unit=["", ""]
+    )
+    client.post("/recipes/new", data=form)
+    page = client.get("/recipes/1/cook").text
+    assert f'data-all="4" aria-controls="use-{onion}"' in page
+    assert "None left at all" in page
+
+    used = {"item": [onion, oil], f"use-{onion}": "4", f"left-{oil}": "none"}
+    # Nothing is stored unless somebody enters servings.
+    store = {"store_servings": "0", "store_stockroom": "Fridge", "cooked_on": "2026-12-30"}
+    client.post("/recipes/1/cook", data={**used, **store})
+    assert "Nothing in stock" in client.get("/").text
+
+    store |= {"store_servings": "2,5", "expires_on": "2027-01-04"}
+    assert client.post("/recipes/1/cook", data=store).status_code == 303
+    page = client.get("/").text
+    assert "<h2>Cooked</h2>" in page and "2.5 servings" in page
+    assert "Cooked 30 Dec 2026" in page and "4 Jan 2027" in page
+
+    # Correcting the entry keeps the day it was cooked.
+    entry = {"amount": "2", "stockroom": "Freezer", "cooked_on": "2026-12-30"}
+    item_page = client.get("/items/3").text
+    assert 'name="cooked_on" value="2026-12-30"' in item_page
+    entry_id = re.search(r'action="/stock/(\d+)"', item_page)[1]
+    client.post(f"/stock/{entry_id}", data=entry)
+    assert "Cooked 30 Dec 2026" in client.get("/").text
+
+    wrong = client.post("/recipes/1/cook", data={**store, "cooked_on": "yesterday"})
+    assert wrong.status_code == 400
+
+
 def test_count_changes_only_corrected_rows(client, onion):
     client.post(f"/items/{onion}/stock", data={"amount": "4", "stockroom": "Pantry"})
     row = {"item": onion, "stockroom": "Pantry", "was": "4", "opened_was": "", "opened_now": ""}
@@ -181,7 +218,7 @@ def test_mcp_server_needs_the_key_from_every_client(app, database):
         headers["Authorization"] = f"Bearer {database.access_key()}"
         response = core.post("/mcp", json=message, headers=headers)
         assert response.status_code == 200
-        assert len(response.json()["result"]["tools"]) == 19
+        assert len(response.json()["result"]["tools"]) == 20
 
 
 def test_opened_package_on_every_page(client, database):

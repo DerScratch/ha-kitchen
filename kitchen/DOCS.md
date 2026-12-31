@@ -72,6 +72,18 @@ own are grouped by the first of them, and items without tags are under **Other**
 cooking, press **I cooked this** in the recipe: Kitchen proposes what to take out of stock,
 and nothing changes until you confirm.
 
+### After cooking
+
+**I cooked this** shows the amounts of the recipe. Correct what differs. **All** takes everything
+there is of an item, for example if you used the whole pack of chicken. Press it again to go back
+to the amount of the recipe. For packages of unknown size, choose **None left at all**.
+
+To keep cooked servings, such as leftovers or a sauce, set how many under **Store what is left**.
+Choose the stockroom, the day you cooked them and, if you like, when they expire. The first time,
+Kitchen adds an item with the name of the recipe, counted in servings. If you can also buy
+something with that name, the item is called "BBQ Sauce (cooked)", for example. The stock shows
+these items under **Cooked**, and uses the oldest servings first.
+
 ## Recipes
 
 Recipes are grouped by category. Mains come first, then sides, salads, soups and starters.
@@ -102,7 +114,7 @@ Otherwise Kitchen asks you to check.
 
 Press **Add Meals** on the **Plan** page. Next to each recipe, set the servings with + and −, then
 press **Add**. You stay on the page, so you can add several. **Add to plan** in a recipe works too.
-You can change the servings at any time.
+You can change the servings on the plan at any time.
 
 If a recipe has choices, **Add** first asks for the options. What is in stock is selected already.
 The plan keeps your choice, and the shopping list only has what you picked. To change it later,
